@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lighthouse — AI Outbound Revenue Intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --navy-950: #071426;
+      --navy-900: #0b1f3a;
+      --navy-800: #132d52;
+      --beacon-600: #0066ff;
+      --beacon-500: #0ea5e9;
+      --beacon-100: #e0f2fe;
+      --canvas: #f4f7fb;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --success: #059669;
+      --success-bg: #ecfdf5;
+      --warning: #d97706;
+      --warning-bg: #fffbeb;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --shadow-sm: 0 1px 2px rgba(11, 31, 58, 0.05);
+      --shadow-md: 0 8px 24px rgba(11, 31, 58, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      background: var(--canvas);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Navigation Bar */
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .topbar-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 0.85rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.7rem;
+      text-decoration: none;
+      color: var(--navy-900);
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--navy-900), var(--beacon-600));
+      display: grid;
+      place-items: center;
+      box-shadow: 0 2px 8px rgba(0, 102, 255, 0.25);
+    }
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.15;
+    }
+    .brand-name {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--navy-900);
+    }
+    .brand-sub {
+      font-size: 0.72rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+    .top-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.32rem 0.75rem;
+      border-radius: 999px;
+      background: var(--beacon-100);
+      color: var(--beacon-600);
+      border: 1px solid rgba(0, 102, 255, 0.16);
+    }
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--beacon-600);
+    }
+
+    /* Hero Banner + KPI Strip */
+    .hero {
+      background: radial-gradient(circle at 85% 15%, rgba(14, 165, 233, 0.22), transparent 45%),
+                  linear-gradient(120deg, var(--navy-950) 0%, var(--navy-900) 60%, var(--navy-800) 100%);
+      color: #fff;
+      padding: 1.65rem 1.5rem 2.75rem;
+    }
+    .hero-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 1.25rem;
+      flex-wrap: wrap;
+    }
+    .hero h1 {
+      margin: 0 0 0.35rem;
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    .hero p {
+      margin: 0;
+      font-size: 0.92rem;
+      color: rgba(255, 255, 255, 0.78);
+      max-width: 600px;
+    }
+    .context-inputs {
+      display: flex;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+    .context-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .context-field label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: rgba(255, 255, 255, 0.68);
+      font-weight: 600;
+    }
+    .context-field input {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff;
+      border-radius: 8px;
+      padding: 0.48rem 0.75rem;
+      font: inherit;
+      font-size: 0.88rem;
+      min-width: 180px;
+    }
+    .context-field input::placeholder { color: rgba(255, 255, 255, 0.45); }
+
+    /* KPI Cards overlapping hero */
+    .kpi-grid {
+      max-width: 1240px;
+      margin: -1.65rem auto 1.25rem;
+      padding: 0 1.5rem;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.9rem;
+    }
+    @media (max-width: 860px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 0.9rem 1.05rem;
+      box-shadow: var(--shadow-sm);
+    }
+    .kpi-label {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .kpi-value {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: var(--navy-900);
+      font-variant-numeric: tabular-nums;
+      margin-top: 0.15rem;
+    }
+
+    /* Main 2-Column Workspace */
+    main {
+      max-width: 1240px;
+      margin: 0 auto 2.5rem;
+      padding: 0 1.5rem;
+      display: grid;
+      gap: 1.25rem;
+      grid-template-columns: 1.15fr 1fr;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card-header {
+      padding: 1rem 1.2rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      background: var(--surface);
+    }
+    .card-title {
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: var(--navy-900);
+      margin: 0;
+    }
+    .card-body {
+      padding: 1rem 1.2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+
+    /* Voice Beacon Status Strip */
+    .voice-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.65rem 0.9rem;
+      border-radius: var(--radius-md);
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+    .voice-indicator {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      font-weight: 600;
+      color: var(--navy-900);
+    }
+    .beacon-pulse {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      transition: background 0.2s;
+    }
+    .beacon-pulse.active {
+      background: var(--success);
+      box-shadow: 0 0 0 5px rgba(5, 150, 105, 0.18);
+      animation: pulse 1.6s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.18); opacity: 0.75; }
+    }
+    .lang-chip {
+      font-size: 0.74rem;
+      font-weight: 600;
+      padding: 0.2rem 0.55rem;
+      border-radius: 6px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    /* Buttons & Inputs */
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    button {
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 0.52rem 0.95rem;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    button.primary {
+      background: var(--beacon-600);
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) { background: #0052cc; }
+    button.secondary {
+      background: var(--surface);
+      color: var(--navy-900);
+      border-color: var(--border);
+    }
+    button.secondary:hover:not(:disabled) { background: var(--surface-muted); }
+    button.danger {
+      background: var(--danger);
+      color: #fff;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Transcript */
+    .transcript {
+      height: 360px;
+      overflow-y: auto;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 0.9rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .msg {
+      padding: 0.6rem 0.85rem;
+      border-radius: 10px;
+      max-width: 84%;
+      font-size: 0.9rem;
+      box-shadow: var(--shadow-sm);
+    }
+    .msg.assistant {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      align-self: flex-start;
+      border-top-left-radius: 3px;
+    }
+    .msg.user {
+      background: var(--navy-900);
+      color: #fff;
+      align-self: flex-end;
+      border-top-right-radius: 3px;
+    }
+    .msg.tool {
+      background: var(--beacon-100);
+      color: var(--navy-900);
+      border: 1px solid rgba(0, 102, 255, 0.15);
+      align-self: center;
+      font-size: 0.77rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      max-width: 100%;
+      box-shadow: none;
+    }
+
+    .chat-form {
+      display: flex;
+      gap: 0.55rem;
+    }
+    .chat-form input {
+      flex: 1;
+      font: inherit;
+      font-size: 0.9rem;
+      padding: 0.58rem 0.85rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+    }
+    .chat-form input:focus {
+      outline: 2px solid rgba(0, 102, 255, 0.25);
+      border-color: var(--beacon-600);
+    }
+
+    /* Tabs & Tables */
+    .tabs {
+      display: flex;
+      gap: 0.35rem;
+      padding: 0.25rem;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+    }
+    .tabs button {
+      flex: 1;
+      padding: 0.42rem 0.65rem;
+      font-size: 0.8rem;
+      background: transparent;
+      color: var(--text-muted);
+      border: none;
+      border-radius: 7px;
+    }
+    .tabs button.active {
+      background: var(--surface);
+      color: var(--navy-900);
+      box-shadow: var(--shadow-sm);
+    }
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 410px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.58rem 0.7rem;
+      border-bottom: 1px solid var(--border);
+      word-break: break-word;
+    }
+    th {
+      background: var(--surface-muted);
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      position: sticky;
+      top: 0;
+    }
+    tr:last-child td { border-bottom: none; }
+    .status-badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      background: var(--surface-muted);
+      color: var(--text-muted);
+    }
+    .status-badge.demo_scheduled { background: var(--success-bg); color: var(--success); }
+    .status-badge.callback_requested { background: var(--warning-bg); color: var(--warning); }
+    .status-badge.do_not_call { background: var(--danger-bg); color: var(--danger); }
+    .ics-link {
+      color: var(--beacon-600);
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .ics-link:hover { text-decoration: underline; }
+    .empty-state {
+      padding: 2rem 1rem;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.88rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v4M5.6 5.6l2.8 2.8M18.4 5.6l-2.8 2.8M9 22h6l-1-10h-4L9 22z"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">Lighthouse</span>
+          <span class="brand-sub">RMS Outbound Voice AI</span>
+        </div>
+      </div>
+      <div class="top-controls">
+        <select id="langSelect" aria-label="Conversation Language" style="font:inherit;font-size:0.82rem;font-weight:600;padding:0.32rem 0.65rem;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--navy-900);cursor:pointer;">
+          <option value="auto">Lang: Auto (Ask)</option>
+          <option value="en-IN">Lang: English (India)</option>
+          <option value="hi-IN">Lang: हिंदी (Hindi)</option>
+        </select>
+        <span class="pill" id="modeBadge">
+          <span class="pill-dot"></span>
+          <span>Connecting…</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-inner">
+      <div>
+        <h1>Commercial Revenue Management Campaign</h1>
+        <p>AI-powered outbound qualification &amp; demo scheduling in English and Hindi with real-time calendar availability and .ics invite delivery.</p>
+      </div>
+      <div class="context-inputs">
+        <div class="context-field">
+          <label for="hotelInput">Target Property</label>
+          <input id="hotelInput" type="text" placeholder="Hotel Name" value="Grand Horizon Hotel" />
+        </div>
+        <div class="context-field">
+          <label for="phoneInput">Prospect Number</label>
+          <input id="phoneInput" type="text" placeholder="+15551234567" value="+15551234567" />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="kpi-grid" aria-label="Campaign Metrics">
+    <div class="kpi-card">
+      <div class="kpi-label">Demos Scheduled</div>
+      <div class="kpi-value" id="kpiBookings">0</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Callbacks Queued</div>
+      <div class="kpi-value" id="kpiCallbacks">0</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Total Calls</div>
+      <div class="kpi-value" id="kpiCalls">0</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Do-Not-Call</div>
+      <div class="kpi-value" id="kpiDnc">0</div>
+    </div>
+  </section>
+
+  <main>
+    <section class="card" aria-label="Conversation Console">
+      <div class="card-header">
+        <h2 class="card-title">Live Voice &amp; Chat Console</h2>
+        <div class="row">
+          <button id="startVoiceBtn" type="button" class="primary">Start Mic Call</button>
+          <button id="stopVoiceBtn" type="button" class="danger" disabled>Hang Up</button>
+          <button id="resetChatBtn" type="button" class="secondary">Reset</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="voice-strip">
+          <div class="voice-indicator">
+            <span id="beaconPulse" class="beacon-pulse"></span>
+            <span id="voiceStatusText">Ready for call or text simulation</span>
+          </div>
+          <span class="lang-chip" id="langBadge">EN-IN / HI-IN</span>
+        </div>
+
+        <div id="transcript" class="transcript" aria-live="polite"></div>
+
+        <form id="chatForm" class="chat-form">
+          <input id="chatInput" type="text" placeholder="Reply as the hotel Revenue Manager (English or Hindi)..." autocomplete="off" />
+          <button type="submit" class="primary">Send</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Campaign Records">
+      <div class="card-header">
+        <h2 class="card-title">Pipeline &amp; Call Outcomes</h2>
+        <button id="refreshBtn" type="button" class="secondary">Refresh</button>
+      </div>
+      <div class="card-body">
+        <div class="tabs" role="tablist">
+          <button type="button" class="active" data-tab="bookings">Bookings</button>
+          <button type="button" data-tab="callbacks">Callbacks</button>
+          <button type="button" data-tab="calls">Calls</button>
+          <button type="button" data-tab="dnc">DNC</button>
+        </div>
+        <div id="recordsContainer" class="table-wrap"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const transcriptEl = document.getElementById("transcript");
+    const chatForm = document.getElementById("chatForm");
+    const chatInput = document.getElementById("chatInput");
+    const hotelInput = document.getElementById("hotelInput");
+    const phoneInput = document.getElementById("phoneInput");
+    const modeBadge = document.getElementById("modeBadge");
+    const langSelect = document.getElementById("langSelect");
+    const langBadge = document.getElementById("langBadge");
+    const beaconPulse = document.getElementById("beaconPulse");
+    const voiceStatusText = document.getElementById("voiceStatusText");
+    const startVoiceBtn = document.getElementById("startVoiceBtn");
+    const stopVoiceBtn = document.getElementById("stopVoiceBtn");
+    const resetChatBtn = document.getElementById("resetChatBtn");
+    const refreshBtn = document.getElementById("refreshBtn");
+    const recordsContainer = document.getElementById("recordsContainer");
+
+    let callSid = "LOCAL-" + Math.random().toString(36).slice(2, 10);
+    let chatMessages = [];
+    let activeTab = "bookings";
+    let voiceWs = null;
+    let audioCtx = null;
+    let mediaStream = null;
+    let processorNode = null;
+    let nextPlayTime = 0;
+    let speechRec = null;
+    let speechVoiceActive = false;
+    let isSpeaking = false;
+    let activeAudio = null;
+    let realtimeAudioReceived = false;
+    let lastCallEnded = false;
+    let currentLang = "en-IN";
+    let cachedVoices = [];
+
+    function refreshVoices() {
+      if ("speechSynthesis" in window) {
+        cachedVoices = window.speechSynthesis.getVoices() || [];
+      }
+    }
+    refreshVoices();
+    if ("speechSynthesis" in window && "onvoiceschanged" in window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = refreshVoices;
+    }
+
+    langSelect.addEventListener("change", () => {
+      const val = langSelect.value;
+      if (val === "hi-IN" || val === "en-IN") {
+        currentLang = val;
+        langBadge.textContent = currentLang.toUpperCase();
+        if (speechVoiceActive && speechRec && !isSpeaking) {
+          try { speechRec.abort(); } catch (_) {}
+        }
+      } else {
+        langBadge.textContent = "EN-IN / HI-IN";
+      }
+    });
+
+    function addMessage(role, text) {
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      div.textContent = text;
+      transcriptEl.appendChild(div);
+      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    }
+
+    function setModeBadge(text) {
+      modeBadge.innerHTML = `<span class="pill-dot"></span><span>${text}</span>`;
+    }
+
+    async function sendChatTurn(userText) {
+      if (userText !== null) {
+        addMessage("user", userText);
+        chatMessages.push({ role: "user", content: userText });
+      }
+      const preferredLanguage = langSelect.value === "auto" ? null : langSelect.value;
+      const res = await fetch("/simulator/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          call_sid: callSid,
+          phone_number: phoneInput.value.trim() || "+15551234567",
+          hotel_name: hotelInput.value.trim() || null,
+          preferred_language: preferredLanguage,
+          messages: chatMessages,
+        }),
+      });
+      if (!res.ok) {
+        addMessage("tool", `Server error (${res.status}). Please check server logs.`);
+        return "";
+      }
+      const data = await res.json();
+      setModeBadge(
+        data.mode === "openai"
+          ? "Live OpenAI"
+          : data.mode === "gemini"
+            ? "Live Gemini AI"
+            : "Offline Demo"
+      );
+      for (const ev of data.tool_events || []) {
+        addMessage("tool", `Tool: ${ev.name} -> ${JSON.stringify(ev.result)}`);
+      }
+      if (data.reply) {
+        addMessage("assistant", data.reply);
+        chatMessages.push({ role: "assistant", content: data.reply });
+      }
+      await loadRecords();
+      lastCallEnded = Boolean(data.call_ended);
+      if (data.language && langSelect.value === "auto") {
+        currentLang = data.language;
+        langBadge.textContent = currentLang.toUpperCase();
+      } else if (langSelect.value !== "auto") {
+        currentLang = langSelect.value;
+        langBadge.textContent = currentLang.toUpperCase();
+      }
+      return data.reply || "";
+    }
+
+    chatForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = chatInput.value.trim();
+      if (!text) return;
+      chatInput.value = "";
+      await sendChatTurn(text);
+    });
+
+    resetChatBtn.addEventListener("click", async () => {
+      stopVoice();
+      callSid = "LOCAL-" + Math.random().toString(36).slice(2, 10);
+      chatMessages = [];
+      currentLang = "en-IN";
+      lastCallEnded = false;
+      langBadge.textContent = "EN-IN / HI-IN";
+      transcriptEl.innerHTML = "";
+      await sendChatTurn(null);
+    });
+
+    function floatTo16BitPCM(float32Array) {
+      const buf = new ArrayBuffer(float32Array.length * 2);
+      const view = new DataView(buf);
+      for (let i = 0; i < float32Array.length; i++) {
+        const s = Math.max(-1, Math.min(1, float32Array[i]));
+        view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return new Uint8Array(buf);
+    }
+
+    function bytesToBase64(bytes) {
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      return btoa(binary);
+    }
+
+    function playPcm16Base64(base64) {
+      if (!audioCtx) return;
+      const bin = atob(base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const int16 = new Int16Array(bytes.buffer);
+      const float32 = new Float32Array(int16.length);
+      for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768;
+
+      const audioBuf = audioCtx.createBuffer(1, float32.length, 24000);
+      audioBuf.getChannelData(0).set(float32);
+      const src = audioCtx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(audioCtx.destination);
+      const now = audioCtx.currentTime;
+      if (nextPlayTime < now) nextPlayTime = now;
+      src.start(nextPlayTime);
+      nextPlayTime += audioBuf.duration;
+    }
+
+    function pickIndianVoice(targetLang) {
+      if (!("speechSynthesis" in window)) return null;
+      const voices = cachedVoices.length ? cachedVoices : window.speechSynthesis.getVoices();
+      const exact = voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase());
+      if (exact) return exact;
+      if (targetLang === "hi-IN") {
+        return (
+          voices.find((v) => v.lang.toLowerCase().startsWith("hi")) ||
+          voices.find((v) => /hindi|lekha|swara|madhur|kalpana|hemant/i.test(v.name)) ||
+          null
+        );
+      }
+      return (
+        voices.find((v) => v.lang.toLowerCase() === "en-in") ||
+        voices.find((v) => /india|rishi|veena|heera|ravi|neerja/i.test(v.name)) ||
+        null
+      );
+    }
+
+    async function speakText(text, lang = currentLang) {
+      isSpeaking = true;
+      if (activeAudio) {
+        activeAudio.pause();
+        activeAudio = null;
+      }
+      try {
+        const res = await fetch("/simulator/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, language: lang }),
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          await new Promise((resolve) => {
+            const audio = new Audio(url);
+            activeAudio = audio;
+            const finish = () => {
+              URL.revokeObjectURL(url);
+              if (activeAudio === audio) activeAudio = null;
+              isSpeaking = false;
+              resolve();
+            };
+            audio.onended = finish;
+            audio.onerror = finish;
+            audio.play().catch(finish);
+          });
+          return;
+        }
+      } catch (_) {}
+
+      await new Promise((resolve) => {
+        if (!("speechSynthesis" in window)) {
+          isSpeaking = false;
+          resolve();
+          return;
+        }
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = lang;
+        const indianVoice = pickIndianVoice(lang);
+        if (indianVoice) utter.voice = indianVoice;
+        utter.rate = 0.98;
+        const done = () => {
+          isSpeaking = false;
+          resolve();
+        };
+        utter.onend = done;
+        utter.onerror = done;
+        window.speechSynthesis.speak(utter);
+      });
+    }
+
+    function startBrowserSpeechVoice() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        addMessage("tool", "Browser SpeechRecognition is not supported in this browser. Try Chrome/Edge or use Text Chat.");
+        stopVoice();
+        return;
+      }
+      speechVoiceActive = true;
+      beaconPulse.classList.add("active");
+      voiceStatusText.textContent = "Call active — listening on microphone";
+      setModeBadge("Voice Call (Indian Tone)");
+      startVoiceBtn.disabled = true;
+      stopVoiceBtn.disabled = false;
+
+      const listenLoop = () => {
+        if (!speechVoiceActive || isSpeaking) return;
+        let gotResult = false;
+        speechRec = new SpeechRec();
+        speechRec.lang = currentLang;
+        speechRec.interimResults = false;
+        speechRec.continuous = false;
+
+        speechRec.onresult = async (event) => {
+          gotResult = true;
+          const spoken = event.results[0][0].transcript.trim();
+          if (!spoken || !speechVoiceActive) return;
+          voiceStatusText.textContent = "Agent speaking…";
+          const reply = await sendChatTurn(spoken);
+          if (reply && speechVoiceActive) {
+            await speakText(reply, currentLang);
+          }
+          if (lastCallEnded) {
+            addMessage("tool", "Call ended automatically.");
+            stopVoice();
+            return;
+          }
+          if (speechVoiceActive) {
+            voiceStatusText.textContent = `Call active (${currentLang}) — listening…`;
+            listenLoop();
+          }
+        };
+
+        speechRec.onerror = (e) => {
+          if (e.error === "not-allowed") {
+            addMessage("tool", "Microphone permission denied. Please allow mic access in your browser.");
+            stopVoice();
+          }
+        };
+
+        speechRec.onend = () => {
+          if (speechVoiceActive && !gotResult && !isSpeaking) {
+            setTimeout(listenLoop, 250);
+          }
+        };
+
+        try {
+          speechRec.start();
+        } catch (_) {}
+      };
+
+      (async () => {
+        voiceStatusText.textContent = "Agent speaking…";
+        if (chatMessages.length === 0) {
+          const greeting = await sendChatTurn(null);
+          if (greeting && speechVoiceActive) await speakText(greeting);
+        } else {
+          const lastAssistant = [...chatMessages].reverse().find((m) => m.role === "assistant");
+          if (lastAssistant) await speakText(lastAssistant.content);
+        }
+        if (speechVoiceActive) {
+          voiceStatusText.textContent = "Call active — listening on microphone";
+          listenLoop();
+        }
+      })();
+    }
+
+    startVoiceBtn.addEventListener("click", async () => {
+      startVoiceBtn.disabled = true;
+      stopVoiceBtn.disabled = false;
+      realtimeAudioReceived = false;
+
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        addMessage("tool", "Microphone error: " + (err.message || "Permission denied or no microphone found."));
+        startVoiceBtn.disabled = false;
+        stopVoiceBtn.disabled = true;
+        return;
+      }
+
+      try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+        if (audioCtx.state === "suspended") await audioCtx.resume();
+        nextPlayTime = audioCtx.currentTime;
+        const source = audioCtx.createMediaStreamSource(mediaStream);
+        processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const qs = new URLSearchParams({
+          phone_number: phoneInput.value.trim() || "+15551234567",
+          hotel_name: hotelInput.value.trim() || "",
+        });
+        voiceWs = new WebSocket(`${proto}//${location.host}/ws/local-voice/${callSid}?${qs}`);
+
+        voiceWs.onmessage = async (event) => {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "audio") {
+            realtimeAudioReceived = true;
+            beaconPulse.classList.add("active");
+            voiceStatusText.textContent = "Realtime voice active";
+            playPcm16Base64(msg.audio);
+          } else if (msg.type === "transcript") {
+            addMessage(msg.role, msg.text);
+          } else if (msg.type === "tool_call") {
+            addMessage("tool", `Tool: ${msg.name} -> ${JSON.stringify(msg.result)}`);
+            await loadRecords();
+          } else if (msg.type === "error") {
+            cleanupRealtimeAudio();
+            startBrowserSpeechVoice();
+          }
+        };
+
+        voiceWs.onclose = () => {
+          if (!realtimeAudioReceived && !speechVoiceActive) {
+            cleanupRealtimeAudio();
+            startBrowserSpeechVoice();
+          } else if (!speechVoiceActive) {
+            stopVoice();
+          }
+        };
+
+        processorNode.onaudioprocess = (e) => {
+          if (voiceWs && voiceWs.readyState === WebSocket.OPEN) {
+            const pcm = floatTo16BitPCM(e.inputBuffer.getChannelData(0));
+            voiceWs.send(JSON.stringify({ type: "audio", audio: bytesToBase64(pcm) }));
+          }
+        };
+
+        source.connect(processorNode);
+        processorNode.connect(audioCtx.destination);
+      } catch (err) {
+        cleanupRealtimeAudio();
+        startBrowserSpeechVoice();
+      }
+    });
+
+    function cleanupRealtimeAudio() {
+      if (voiceWs && voiceWs.readyState === WebSocket.OPEN) voiceWs.close();
+      if (processorNode) processorNode.disconnect();
+      if (audioCtx) audioCtx.close();
+      voiceWs = null;
+      processorNode = null;
+      audioCtx = null;
+    }
+
+    function stopVoice() {
+      speechVoiceActive = false;
+      isSpeaking = false;
+      if (activeAudio) {
+        activeAudio.pause();
+        activeAudio = null;
+      }
+      beaconPulse.classList.remove("active");
+      voiceStatusText.textContent = "Ready for call or text simulation";
+      if (speechRec) {
+        try { speechRec.abort(); } catch (_) {}
+        speechRec = null;
+      }
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      cleanupRealtimeAudio();
+      if (mediaStream) mediaStream.getTracks().forEach((t) => t.stop());
+      mediaStream = null;
+      startVoiceBtn.disabled = false;
+      stopVoiceBtn.disabled = true;
+    }
+    stopVoiceBtn.addEventListener("click", stopVoice);
+
+    async function loadKpis() {
+      const [bookings, callbacks, calls, dnc] = await Promise.all([
+        fetch("/bookings").then((r) => r.json()),
+        fetch("/callbacks").then((r) => r.json()),
+        fetch("/calls").then((r) => r.json()),
+        fetch("/dnc").then((r) => r.json()),
+      ]);
+      document.getElementById("kpiBookings").textContent = bookings.length;
+      document.getElementById("kpiCallbacks").textContent = callbacks.length;
+      document.getElementById("kpiCalls").textContent = calls.length;
+      document.getElementById("kpiDnc").textContent = dnc.length;
+    }
+
+    async function loadRecords() {
+      await loadKpis();
+      const res = await fetch("/" + activeTab);
+      const rows = await res.json();
+      if (!rows.length) {
+        recordsContainer.innerHTML = "<div class='empty-state'>No records yet in this view.</div>";
+        return;
+      }
+
+      if (activeTab === "bookings") {
+        const body = rows.map((r) => {
+          const dt = `${r.meeting_date.replaceAll("-", "")}T${r.meeting_time.replace(":", "")}00`;
+          const gcalUrl = `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent("Lighthouse RMS Demo - " + r.hotel_name)}&dates=${dt}/${dt}&add=${encodeURIComponent(r.business_email)}`;
+          return `
+          <tr>
+            <td><strong>${r.name}</strong><br><span style="color:var(--text-muted)">${r.designation}</span></td>
+            <td>${r.hotel_name}<br><span style="color:var(--text-muted)">${r.business_email}</span></td>
+            <td>${r.meeting_date}<br><strong>${r.meeting_time}</strong></td>
+            <td><a class="ics-link" href="${gcalUrl}" target="_blank" rel="noopener">Google Cal</a> · <a class="ics-link" href="/bookings/${r.calendar_event_id}/invite.ics">.ics</a></td>
+          </tr>
+        `;
+        }).join("");
+        recordsContainer.innerHTML = `<table><thead><tr><th>Contact</th><th>Hotel &amp; Email</th><th>Slot</th><th>Invite</th></tr></thead><tbody>${body}</tbody></table>`;
+        return;
+      }
+
+      if (activeTab === "calls") {
+        const body = rows.map((r) => `
+          <tr>
+            <td>${r.phone_number}<br><span style="color:var(--text-muted)">${r.hotel_name || "-"}</span></td>
+            <td><span class="status-badge ${r.outcome || ""}">${r.outcome || r.status}</span></td>
+            <td>${r.notes || "-"}</td>
+          </tr>
+        `).join("");
+        recordsContainer.innerHTML = `<table><thead><tr><th>Prospect</th><th>Outcome</th><th>Notes</th></tr></thead><tbody>${body}</tbody></table>`;
+        return;
+      }
+
+      const cols = Object.keys(rows[0]);
+      const head = cols.map((c) => `<th>${c}</th>`).join("");
+      const body = rows.map((r) => `<tr>${cols.map((c) => `<td>${r[c] ?? ""}</td>`).join("")}</tr>`).join("");
+      recordsContainer.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    }
+
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-tab]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeTab = btn.dataset.tab;
+        loadRecords();
+      });
+    });
+    refreshBtn.addEventListener("click", loadRecords);
+
+    // Initialize with opening greeting
+    sendChatTurn(null);
+  </script>
+</body>
+</html>

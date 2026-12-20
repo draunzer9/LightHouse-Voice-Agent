@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+*.textClipping
+.venv/
+__pycache__/
+*.pyc
+*.db
+.pytest_cache/
+invites/
+token.json
+service-account.json
+credentials.json

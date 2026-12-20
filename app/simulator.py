@@ -1,0 +1,676 @@
+import asyncio
+import json
+import logging
+import re
+from typing import Any, Dict, List, Optional
+from fastapi import WebSocket, WebSocketDisconnect
+import httpx
+import websockets
+
+from app.config import settings
+from app.prompts import REALTIME_TOOLS, build_system_prompt
+from app.tools import ToolDispatcher
+
+logger = logging.getLogger(__name__)
+
+
+def _detect_reply_language(text: str) -> str:
+    """Return 'hi-IN' if reply contains Devanagari script, else 'en-IN'."""
+    return "hi-IN" if re.search(r"[\u0900-\u097F]", text or "") else "en-IN"
+
+
+def _chat_tools_schema() -> List[Dict[str, Any]]:
+    """Convert OpenAI Realtime tool definitions into Chat Completions tool format."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": tool["name"],
+                "description": tool["description"],
+                "parameters": tool["parameters"],
+            },
+        }
+        for tool in REALTIME_TOOLS
+    ]
+
+
+def _gemini_tools_schema() -> List[Dict[str, Any]]:
+    """Convert tool definitions into Gemini functionDeclarations format."""
+    return [
+        {
+            "functionDeclarations": [
+                {
+                    "name": tool["name"],
+                    "description": tool["description"],
+                    "parameters": tool["parameters"],
+                }
+                for tool in REALTIME_TOOLS
+            ]
+        }
+    ]
+
+
+class LocalVoiceBridge:
+    """Browser-to-AI Realtime WebSocket bridge (OpenAI Realtime or Gemini Live, no Twilio/ngrok needed)."""
+
+    def __init__(
+        self,
+        browser_ws: WebSocket,
+        call_sid: str,
+        phone_number: str,
+        dispatcher: ToolDispatcher,
+        hotel_name: Optional[str] = None,
+        contact_name: Optional[str] = None,
+    ) -> None:
+        self.browser_ws = browser_ws
+        self.call_sid = call_sid
+        self.phone_number = phone_number
+        self.dispatcher = dispatcher
+        self.hotel_name = hotel_name
+        self.contact_name = contact_name
+        self._should_close = False
+
+    async def run(self) -> None:
+        await self.browser_ws.accept()
+        try:
+            if settings.openai_api_key:
+                await self._run_openai_realtime()
+                return
+            if settings.gemini_api_key:
+                await self._run_gemini_live()
+                return
+
+            await self.browser_ws.send_json(
+                {
+                    "type": "error",
+                    "message": "Set OPENAI_API_KEY or GEMINI_API_KEY in .env to enable live voice. Text Chat works in offline demo mode.",
+                }
+            )
+            await self.browser_ws.close()
+        except Exception as exc:
+            logger.exception("LocalVoiceBridge error for %s", self.call_sid)
+            try:
+                await self.browser_ws.send_json({"type": "error", "message": str(exc)})
+                await self.browser_ws.close()
+            except Exception:
+                pass
+
+    async def _run_openai_realtime(self) -> None:
+
+        openai_url = (
+            f"wss://api.openai.com/v1/realtime?model={settings.openai_realtime_model}"
+        )
+        headers = {
+            "Authorization": f"Bearer {settings.openai_api_key}",
+            "OpenAI-Beta": "realtime=v1",
+        }
+
+        async with websockets.connect(openai_url, additional_headers=headers) as openai_ws:
+            await openai_ws.send(
+                json.dumps(
+                    {
+                        "type": "session.update",
+                        "session": {
+                            "turn_detection": {"type": "server_vad"},
+                            "input_audio_format": "pcm16",
+                            "output_audio_format": "pcm16",
+                            "voice": settings.openai_voice,
+                            "instructions": build_system_prompt(
+                                agent_name=settings.agent_name,
+                                hotel_name=self.hotel_name,
+                                contact_name=self.contact_name,
+                            ),
+                            "modalities": ["text", "audio"],
+                            "input_audio_transcription": {"model": "whisper-1"},
+                            "temperature": 0.6,
+                            "tools": REALTIME_TOOLS,
+                            "tool_choice": "auto",
+                        },
+                    }
+                )
+            )
+            await openai_ws.send(json.dumps({"type": "response.create"}))
+
+            browser_task = asyncio.create_task(self._forward_browser_to_openai(openai_ws))
+            openai_task = asyncio.create_task(self._forward_openai_to_browser(openai_ws))
+
+            done, pending = await asyncio.wait(
+                [browser_task, openai_task],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            for task in done:
+                exc = task.exception()
+                if exc and not isinstance(exc, WebSocketDisconnect):
+                    logger.exception("Local voice bridge task failed", exc_info=exc)
+
+    async def _forward_browser_to_openai(self, openai_ws) -> None:
+        try:
+            while not self._should_close:
+                raw = await self.browser_ws.receive_text()
+                data = json.loads(raw)
+                msg_type = data.get("type")
+                if msg_type == "audio" and data.get("audio"):
+                    await openai_ws.send(
+                        json.dumps(
+                            {
+                                "type": "input_audio_buffer.append",
+                                "audio": data["audio"],
+                            }
+                        )
+                    )
+                elif msg_type == "stop":
+                    break
+        except WebSocketDisconnect:
+            logger.info("Browser voice WebSocket disconnected for %s", self.call_sid)
+
+    async def _forward_openai_to_browser(self, openai_ws) -> None:
+        async for raw_msg in openai_ws:
+            event = json.loads(raw_msg)
+            event_type = event.get("type")
+
+            if event_type == "response.audio.delta" and event.get("delta"):
+                await self.browser_ws.send_json(
+                    {"type": "audio", "audio": event["delta"]}
+                )
+            elif event_type == "response.audio_transcript.done" and event.get("transcript"):
+                await self.browser_ws.send_json(
+                    {"type": "transcript", "role": "assistant", "text": event["transcript"]}
+                )
+            elif (
+                event_type == "conversation.item.input_audio_transcription.completed"
+                and event.get("transcript")
+            ):
+                await self.browser_ws.send_json(
+                    {"type": "transcript", "role": "user", "text": event["transcript"]}
+                )
+            elif event_type == "input_audio_buffer.speech_started":
+                await self.browser_ws.send_json({"type": "clear"})
+            elif event_type == "response.function_call_arguments.done":
+                await self._handle_tool_call(openai_ws, event)
+
+    async def _handle_tool_call(self, openai_ws, event: dict) -> None:
+        tool_name = event.get("name", "")
+        call_id = event.get("call_id", "")
+        arguments = event.get("arguments", "{}")
+
+        result = self.dispatcher.execute(
+            call_sid=self.call_sid,
+            phone_number=self.phone_number,
+            tool_name=tool_name,
+            arguments_json=arguments,
+        )
+        await self.browser_ws.send_json(
+            {"type": "tool_call", "name": tool_name, "result": json.loads(result)}
+        )
+
+        await openai_ws.send(
+            json.dumps(
+                {
+                    "type": "conversation.item.create",
+                    "item": {
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": result,
+                    },
+                }
+            )
+        )
+        await openai_ws.send(json.dumps({"type": "response.create"}))
+
+        if tool_name == "end_call":
+            await asyncio.sleep(1.5)
+            self._should_close = True
+            await self.browser_ws.close()
+
+    async def _run_gemini_live(self) -> None:
+        gemini_url = (
+            "wss://generativelanguage.googleapis.com/ws/"
+            "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+            f"?key={settings.gemini_api_key}"
+        )
+        async with websockets.connect(gemini_url) as gemini_ws:
+            setup_msg = {
+                "setup": {
+                    "model": settings.gemini_live_model,
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                    },
+                    "systemInstruction": {
+                        "parts": [
+                            {
+                                "text": build_system_prompt(
+                                    agent_name=settings.agent_name,
+                                    hotel_name=self.hotel_name,
+                                    contact_name=self.contact_name,
+                                )
+                            }
+                        ]
+                    },
+                    "tools": _gemini_tools_schema(),
+                }
+            }
+            await gemini_ws.send(json.dumps(setup_msg))
+            await gemini_ws.recv()  # setupComplete
+            await gemini_ws.send(
+                json.dumps(
+                    {
+                        "clientContent": {
+                            "turns": [{"role": "user", "parts": [{"text": "Start the call now with the opening greeting."}]}],
+                            "turnComplete": True,
+                        }
+                    }
+                )
+            )
+
+            browser_task = asyncio.create_task(self._forward_browser_to_gemini(gemini_ws))
+            gemini_task = asyncio.create_task(self._forward_gemini_to_browser(gemini_ws))
+            done, pending = await asyncio.wait(
+                [browser_task, gemini_task],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            for task in done:
+                exc = task.exception()
+                if exc and not isinstance(exc, WebSocketDisconnect):
+                    logger.exception("Gemini live bridge task failed", exc_info=exc)
+
+    async def _forward_browser_to_gemini(self, gemini_ws) -> None:
+        try:
+            while not self._should_close:
+                raw = await self.browser_ws.receive_text()
+                data = json.loads(raw)
+                if data.get("type") == "audio" and data.get("audio"):
+                    await gemini_ws.send(
+                        json.dumps(
+                            {
+                                "realtimeInput": {
+                                    "mediaChunks": [
+                                        {
+                                            "mimeType": "audio/pcm;rate=24000",
+                                            "data": data["audio"],
+                                        }
+                                    ]
+                                }
+                            }
+                        )
+                    )
+                elif data.get("type") == "stop":
+                    break
+        except WebSocketDisconnect:
+            logger.info("Browser voice WebSocket disconnected for %s", self.call_sid)
+
+    async def _forward_gemini_to_browser(self, gemini_ws) -> None:
+        async for raw_msg in gemini_ws:
+            event = json.loads(raw_msg)
+            server_content = event.get("serverContent") or {}
+            model_turn = server_content.get("modelTurn") or {}
+            for part in model_turn.get("parts") or []:
+                inline = part.get("inlineData") or {}
+                if inline.get("data"):
+                    await self.browser_ws.send_json({"type": "audio", "audio": inline["data"]})
+                if part.get("text"):
+                    await self.browser_ws.send_json(
+                        {"type": "transcript", "role": "assistant", "text": part["text"]}
+                    )
+
+            tool_call = event.get("toolCall") or {}
+            function_calls = tool_call.get("functionCalls") or []
+            if function_calls:
+                responses = []
+                should_end = False
+                for fc in function_calls:
+                    fn_name = fc.get("name", "")
+                    fn_args = json.dumps(fc.get("args") or {})
+                    result = self.dispatcher.execute(
+                        call_sid=self.call_sid,
+                        phone_number=self.phone_number,
+                        tool_name=fn_name,
+                        arguments_json=fn_args,
+                    )
+                    parsed = json.loads(result)
+                    await self.browser_ws.send_json(
+                        {"type": "tool_call", "name": fn_name, "result": parsed}
+                    )
+                    responses.append(
+                        {
+                            "id": fc.get("id", fn_name),
+                            "name": fn_name,
+                            "response": parsed,
+                        }
+                    )
+                    if fn_name == "end_call":
+                        should_end = True
+                await gemini_ws.send(json.dumps({"toolResponse": {"functionResponses": responses}}))
+                if should_end:
+                    await asyncio.sleep(1.5)
+                    self._should_close = True
+                    await self.browser_ws.close()
+
+
+async def run_text_chat_turn(
+    messages: List[Dict[str, Any]],
+    call_sid: str,
+    phone_number: str,
+    dispatcher: ToolDispatcher,
+    hotel_name: Optional[str] = None,
+    contact_name: Optional[str] = None,
+    preferred_language: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run one turn of the Lighthouse RMS agent via OpenAI, Gemini, or offline fallback."""
+    if not settings.openai_api_key:
+        if settings.gemini_api_key:
+            return await _run_gemini_chat_turn(
+                messages=messages,
+                call_sid=call_sid,
+                phone_number=phone_number,
+                dispatcher=dispatcher,
+                hotel_name=hotel_name,
+                contact_name=contact_name,
+                preferred_language=preferred_language,
+            )
+        return _offline_demo_turn(
+            messages, call_sid, phone_number, dispatcher, preferred_language=preferred_language
+        )
+
+    system_msg = {
+        "role": "system",
+        "content": build_system_prompt(
+            agent_name=settings.agent_name,
+            hotel_name=hotel_name,
+            contact_name=contact_name,
+            preferred_language=preferred_language,
+        ),
+    }
+    convo: List[Dict[str, Any]] = [system_msg, *messages]
+    tool_events: List[Dict[str, Any]] = []
+    tools = _chat_tools_schema()
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        for _ in range(5):
+            resp = await client.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+                json={
+                    "model": "gpt-4o-mini",
+                    "messages": convo,
+                    "tools": tools,
+                    "tool_choice": "auto",
+                    "temperature": 0.6,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            choice = data["choices"][0]["message"]
+            convo.append(choice)
+
+            tool_calls = choice.get("tool_calls") or []
+            if not tool_calls:
+                reply_text = choice.get("content", "")
+                return {
+                    "mode": "openai",
+                    "reply": reply_text,
+                    "language": _detect_reply_language(reply_text),
+                    "tool_events": tool_events,
+                    "call_ended": any(ev["name"] == "end_call" for ev in tool_events),
+                }
+
+            for tc in tool_calls:
+                fn_name = tc["function"]["name"]
+                fn_args = tc["function"].get("arguments", "{}")
+                result = dispatcher.execute(
+                    call_sid=call_sid,
+                    phone_number=phone_number,
+                    tool_name=fn_name,
+                    arguments_json=fn_args,
+                )
+                tool_events.append({"name": fn_name, "result": json.loads(result)})
+                convo.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc["id"],
+                        "content": result,
+                    }
+                )
+
+    return {"mode": "openai", "reply": "Thank you for your time. Have a great day!", "tool_events": tool_events}
+
+
+async def _run_gemini_chat_turn(
+    messages: List[Dict[str, Any]],
+    call_sid: str,
+    phone_number: str,
+    dispatcher: ToolDispatcher,
+    hotel_name: Optional[str] = None,
+    contact_name: Optional[str] = None,
+    preferred_language: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run one turn using the Google Gemini REST API with function calling."""
+    contents: List[Dict[str, Any]] = []
+    for m in messages:
+        role = "model" if m.get("role") == "assistant" else "user"
+        contents.append({"role": role, "parts": [{"text": m.get("content", "")}]})
+    if not contents:
+        start_prompt = (
+            "Start the call now in Hindi (Devanagari script) with the opening greeting."
+            if preferred_language == "hi-IN"
+            else "Start the call now with the opening greeting."
+        )
+        contents.append({"role": "user", "parts": [{"text": start_prompt}]})
+    elif preferred_language == "hi-IN":
+        # Reinforce Devanagari Hindi when user explicitly selected Hindi
+        last_parts = contents[-1].get("parts") or []
+        if last_parts and "text" in last_parts[0]:
+            last_parts[0]["text"] = f"{last_parts[0]['text']}\n[Respond in polite Hindi using Devanagari script.]"
+
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{settings.gemini_model}:generateContent?key={settings.gemini_api_key}"
+    )
+    tool_events: List[Dict[str, Any]] = []
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            for _ in range(5):
+                payload = {
+                    "systemInstruction": {
+                        "parts": [
+                            {
+                                "text": build_system_prompt(
+                                    agent_name=settings.agent_name,
+                                    hotel_name=hotel_name,
+                                    contact_name=contact_name,
+                                    preferred_language=preferred_language,
+                                )
+                            }
+                        ]
+                    },
+                    "contents": contents,
+                    "tools": _gemini_tools_schema(),
+                    "generationConfig": {"temperature": 0.6},
+                }
+                resp = await client.post(url, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                candidate = (data.get("candidates") or [{}])[0]
+                content = candidate.get("content") or {}
+                parts = content.get("parts") or []
+                contents.append({"role": "model", "parts": parts})
+
+                fn_calls = [p["functionCall"] for p in parts if "functionCall" in p]
+                if not fn_calls:
+                    text_reply = " ".join(p["text"] for p in parts if "text" in p).strip()
+                    final_reply = text_reply or "Thank you for your time. Have a great day!"
+                    return {
+                        "mode": "gemini",
+                        "reply": final_reply,
+                        "language": preferred_language if preferred_language in ("hi-IN", "en-IN") else _detect_reply_language(final_reply),
+                        "tool_events": tool_events,
+                        "call_ended": any(ev["name"] == "end_call" for ev in tool_events),
+                    }
+
+                fn_response_parts: List[Dict[str, Any]] = []
+                for fc in fn_calls:
+                    fn_name = fc.get("name", "")
+                    fn_args = json.dumps(fc.get("args") or {})
+                    result = dispatcher.execute(
+                        call_sid=call_sid,
+                        phone_number=phone_number,
+                        tool_name=fn_name,
+                        arguments_json=fn_args,
+                    )
+                    parsed = json.loads(result)
+                    tool_events.append({"name": fn_name, "result": parsed})
+                    fn_response_parts.append(
+                        {
+                            "functionResponse": {
+                                "name": fn_name,
+                                "response": parsed,
+                            }
+                        }
+                    )
+                contents.append({"role": "user", "parts": fn_response_parts})
+    except httpx.HTTPError as exc:
+        logger.exception("Gemini API request failed")
+        return {
+            "mode": "gemini",
+            "reply": "माफ़ कीजिए, अभी तकनीकी समस्या आ रही है। कृपया थोड़ी देर बाद फिर प्रयास करें।"
+            if preferred_language == "hi-IN"
+            else f"Sorry, the AI service returned an error ({exc}). Please try again.",
+            "language": preferred_language or "en-IN",
+            "tool_events": tool_events,
+            "call_ended": False,
+        }
+
+    return {
+        "mode": "gemini",
+        "reply": "Thank you for your time. Have a great day!",
+        "language": preferred_language or "en-IN",
+        "tool_events": tool_events,
+        "call_ended": any(ev["name"] == "end_call" for ev in tool_events),
+    }
+
+
+def _offline_demo_turn(
+    messages: List[Dict[str, Any]],
+    call_sid: str,
+    phone_number: str,
+    dispatcher: ToolDispatcher,
+    preferred_language: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Deterministic local script fallback when no LLM API key is set."""
+    all_user_text = " ".join(
+        m.get("content", "") for m in messages if m.get("role") == "user"
+    ).lower()
+    use_hindi = preferred_language == "hi-IN" or any(
+        k in all_user_text for k in ("hindi", "हिंदी", "हिन्दी")
+    )
+
+    if not messages:
+        if use_hindi:
+            return {
+                "mode": "offline_demo",
+                "language": "hi-IN",
+                "reply": (
+                    f"नमस्ते! मैं {settings.agent_name} बोल रहा हूँ, Lighthouse की तरफ़ से। "
+                    "क्या मेरी बात होटल के रेवेन्यू मैनेजर या रूम प्राइसिंग संभालने वाले व्यक्ति से हो रही है?"
+                ),
+                "tool_events": [],
+            }
+        return {
+            "mode": "offline_demo",
+            "language": "en-IN",
+            "reply": (
+                "Good morning! Am I speaking with the Revenue Manager or the person "
+                "responsible for room pricing and revenue management at the hotel? "
+                "Would you prefer to speak in English or Hindi?"
+            ),
+            "tool_events": [],
+        }
+
+    last_user = messages[-1].get("content", "").lower()
+    tool_events: List[Dict[str, Any]] = []
+
+    if any(w in last_user for w in ("do not call", "don't call", "stop calling", "remove me")):
+        res = dispatcher.execute(
+            call_sid, phone_number, "record_call_outcome",
+            json.dumps({"outcome": "do_not_call", "do_not_call": True, "notes": "Offline sim DNC"}),
+        )
+        tool_events.append({"name": "record_call_outcome", "result": json.loads(res)})
+        return {
+            "mode": "offline_demo",
+            "reply": "Absolutely, I understand. I've marked your number as do-not-call. Thank you for your time. Have a wonderful day.",
+            "tool_events": tool_events,
+        }
+
+    if any(w in last_user for w in ("not interested", "no thanks", "no thank you")):
+        res = dispatcher.execute(
+            call_sid, phone_number, "record_call_outcome",
+            json.dumps({"outcome": "not_interested", "do_not_call": False}),
+        )
+        tool_events.append({"name": "record_call_outcome", "result": json.loads(res)})
+        return {
+            "mode": "offline_demo",
+            "reply": "Absolutely, I understand. Thank you for your time. Have a wonderful day.",
+            "tool_events": tool_events,
+        }
+
+    if any(w in last_user for w in ("price", "pricing", "cost", "how much", "discount")):
+        res = dispatcher.execute(
+            call_sid, phone_number, "lookup_product_faq",
+            json.dumps({"topic": last_user}),
+        )
+        parsed = json.loads(res)
+        tool_events.append({"name": "lookup_product_faq", "result": parsed})
+        return {"mode": "offline_demo", "reply": parsed["answer"], "tool_events": tool_events}
+
+    if any(w in last_user for w in ("later", "busy", "call back", "callback", "not now")):
+        res = dispatcher.execute(
+            call_sid, phone_number, "record_callback",
+            json.dumps({"requested_time": "Next available business day", "notes": last_user}),
+        )
+        tool_events.append({"name": "record_callback", "result": json.loads(res)})
+        return {
+            "mode": "offline_demo",
+            "reply": "No problem at all. I've noted your callback request. Thank you for your time. Have a great day!",
+            "tool_events": tool_events,
+        }
+
+    if len(messages) <= 2:
+        if use_hindi:
+            return {
+                "mode": "offline_demo",
+                "language": "hi-IN",
+                "reply": (
+                    f"नमस्ते! मेरा नाम {settings.agent_name} है और मैं Lighthouse से बोल रहा हूँ। "
+                    "हमारा Revenue Management System मार्केट डिमांड और कॉम्पिटिटर रेट्स के हिसाब से रूम रेट्स को ऑटोमैटिकली एडजस्ट करने में मदद करता है। "
+                    "क्या मैं पूछ सकता हूँ कि अभी आपके होटल में रूम प्राइसिंग कैसे मैनेज की जाती है?"
+                ),
+                "tool_events": [],
+            }
+        return {
+            "mode": "offline_demo",
+            "language": "en-IN",
+            "reply": (
+                f"Hello! My name is {settings.agent_name}, and I'm an AI calling assistant from Lighthouse. "
+                "We work with hotels to help them make smarter pricing decisions through our Revenue Management System, "
+                "automatically adjusting room rates based on market demand and competitor pricing. "
+                "May I ask how your hotel currently manages room pricing?"
+            ),
+            "tool_events": [],
+        }
+
+    return {
+        "mode": "offline_demo",
+        "language": "hi-IN" if use_hindi else "en-IN",
+        "reply": (
+            "क्या आप हमारी सेल्स टीम के साथ 20 मिनट के ऑनलाइन डेमो के लिए समय शेड्यूल करना चाहेंगे? "
+            "(पूरे लाइव AI और हिंदी वॉइस के लिए .env में GEMINI_API_KEY या OPENAI_API_KEY सेट करें।)"
+            if use_hindi
+            else "That's exactly where Lighthouse may be useful. Would you be interested in scheduling a short "
+            "20-minute online demonstration with our sales team? (Add OPENAI_API_KEY or GEMINI_API_KEY in .env for full live AI.)"
+        ),
+        "tool_events": [],
+    }
