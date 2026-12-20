@@ -273,7 +273,7 @@ def create_app(
 
     @app.get("/bookings/{event_id}/invite.ics")
     def download_booking_invite(event_id: str) -> FileResponse:
-        ics_file = Path("invites") / f"{event_id}.ics"
+        ics_file = Path(settings.invites_dir) / f"{event_id}.ics"
         if not ics_file.exists():
             raise HTTPException(status_code=404, detail="Calendar invite not found.")
         return FileResponse(

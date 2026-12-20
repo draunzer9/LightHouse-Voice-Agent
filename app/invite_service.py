@@ -58,7 +58,7 @@ def build_google_calendar_link(booking: DemoBooking) -> str:
     return f"https://calendar.google.com/calendar/render?{urlencode(params)}"
 
 
-def send_calendar_invite(booking: DemoBooking, invites_dir: str = "invites") -> Tuple[bool, str, str]:
+def send_calendar_invite(booking: DemoBooking, invites_dir: str | None = None) -> Tuple[bool, str, str]:
     """Send a Google Calendar invite (if configured) or generate a .ics & email via SMTP.
 
     Returns (invite_sent, status_message, ics_file_path).
@@ -66,7 +66,7 @@ def send_calendar_invite(booking: DemoBooking, invites_dir: str = "invites") -> 
     organizer = settings.smtp_from or settings.smtp_user or "sales@lighthouse.example.com"
     ics_content = build_ics_invite(booking, organizer_email=organizer)
 
-    out_dir = Path(invites_dir)
+    out_dir = Path(invites_dir or settings.invites_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     ics_path = out_dir / f"{booking.calendar_event_id}.ics"
     ics_path.write_text(ics_content, encoding="utf-8")

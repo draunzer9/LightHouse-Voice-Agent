@@ -1,4 +1,8 @@
+import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+_IS_VERCEL = bool(os.environ.get("VERCEL"))
 
 
 class Settings(BaseSettings):
@@ -6,7 +10,8 @@ class Settings(BaseSettings):
 
     agent_name: str = "Alex"
     public_base_url: str = "http://localhost:8000"
-    database_path: str = "lighthouse_campaign.db"
+    database_path: str = "/tmp/lighthouse_campaign.db" if _IS_VERCEL else "lighthouse_campaign.db"
+    invites_dir: str = "/tmp/invites" if _IS_VERCEL else "invites"
 
     openai_api_key: str = ""
     openai_realtime_model: str = "gpt-4o-realtime-preview"
@@ -41,3 +46,8 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+if _IS_VERCEL:
+    if not os.path.isabs(settings.database_path):
+        settings.database_path = os.path.join("/tmp", settings.database_path)
+    if not os.path.isabs(settings.invites_dir):
+        settings.invites_dir = os.path.join("/tmp", settings.invites_dir)
