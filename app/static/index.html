@@ -609,6 +609,9 @@
     let speechRec = null;
     let speechVoiceActive = false;
     let isSpeaking = false;
+    let isProcessingTurn = false;
+    let speakSeq = 0;
+    let listenTimer = null;
     let activeAudio = null;
     let realtimeAudioReceived = false;
     let lastCallEnded = false;
@@ -701,28 +704,41 @@
     chatForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const text = chatInput.value.trim();
-      if (!text) return;
+      if (!text || isProcessingTurn) return;
       chatInput.value = "";
+      isProcessingTurn = true;
+      if (listenTimer) {
+        clearTimeout(listenTimer);
+        listenTimer = null;
+      }
       if (/hindi|हिंदी|हिन्दी/i.test(text) && langSelect.value === "auto") {
         currentLang = "hi-IN";
         langSelect.value = "hi-IN";
         langBadge.textContent = "HI-IN";
       }
-      if (speechVoiceActive && speechRec) {
+      if (speechRec) {
         try { speechRec.abort(); } catch (_) {}
+        speechRec = null;
       }
-      const reply = await sendChatTurn(text);
-      if (speechVoiceActive && reply) {
-        voiceStatusText.textContent = "Agent speaking…";
-        await speakText(reply, currentLang);
-        if (lastCallEnded) {
+      try {
+        const reply = await sendChatTurn(text);
+        if (speechVoiceActive && reply) {
+          voiceStatusText.textContent = "Agent speaking…";
+          await speakText(reply, currentLang);
+          if (lastCallEnded) {
+            addMessage("tool", "Call ended automatically.");
+            stopVoice();
+            return;
+          }
+          voiceStatusText.textContent = `Call active (${currentLang}) — listening…`;
+        } else if (lastCallEnded) {
           addMessage("tool", "Call ended automatically.");
-          stopVoice();
-          return;
         }
-        voiceStatusText.textContent = `Call active (${currentLang}) — listening…`;
-      } else if (lastCallEnded) {
-        addMessage("tool", "Call ended automatically.");
+      } finally {
+        isProcessingTurn = false;
+        if (speechVoiceActive && window._resumeListenLoop) {
+          listenTimer = setTimeout(window._resumeListenLoop, 300);
+        }
       }
     });
 
@@ -793,10 +809,14 @@
     }
 
     async function speakText(text, lang = currentLang) {
+      const mySeq = ++speakSeq;
       isSpeaking = true;
       if (activeAudio) {
         activeAudio.pause();
         activeAudio = null;
+      }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
       }
       try {
         const res = await fetch("/simulator/tts", {
@@ -804,8 +824,14 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text, language: lang }),
         });
+        if (mySeq !== speakSeq) {
+          return;
+        }
         if (res.ok) {
           const blob = await res.blob();
+          if (mySeq !== speakSeq) {
+            return;
+          }
           const url = URL.createObjectURL(blob);
           await new Promise((resolve) => {
             const audio = new Audio(url);
@@ -813,7 +839,7 @@
             const finish = () => {
               URL.revokeObjectURL(url);
               if (activeAudio === audio) activeAudio = null;
-              isSpeaking = false;
+              if (mySeq === speakSeq) isSpeaking = false;
               resolve();
             };
             audio.onended = finish;
@@ -824,9 +850,10 @@
         }
       } catch (_) {}
 
+      if (mySeq !== speakSeq) return;
       await new Promise((resolve) => {
         if (!("speechSynthesis" in window)) {
-          isSpeaking = false;
+          if (mySeq === speakSeq) isSpeaking = false;
           resolve();
           return;
         }
@@ -837,7 +864,7 @@
         if (indianVoice) utter.voice = indianVoice;
         utter.rate = 0.98;
         const done = () => {
-          isSpeaking = false;
+          if (mySeq === speakSeq) isSpeaking = false;
           resolve();
         };
         utter.onend = done;
@@ -847,6 +874,7 @@
     }
 
     function startBrowserSpeechVoice() {
+      if (speechVoiceActive) return;
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRec) {
         addMessage("tool", "Browser SpeechRecognition is not supported in this browser. Try Chrome/Edge or use Text Chat.");
@@ -861,68 +889,91 @@
       stopVoiceBtn.disabled = false;
 
       const listenLoop = () => {
-        if (!speechVoiceActive || isSpeaking) return;
+        if (!speechVoiceActive || isSpeaking || isProcessingTurn) return;
+        if (listenTimer) {
+          clearTimeout(listenTimer);
+          listenTimer = null;
+        }
+        if (speechRec) {
+          try { speechRec.abort(); } catch (_) {}
+          speechRec = null;
+        }
         let gotResult = false;
-        speechRec = new SpeechRec();
-        speechRec.lang = currentLang;
-        speechRec.interimResults = false;
-        speechRec.continuous = false;
+        const rec = new SpeechRec();
+        speechRec = rec;
+        rec.lang = currentLang;
+        rec.interimResults = false;
+        rec.continuous = false;
 
-        speechRec.onresult = async (event) => {
+        rec.onresult = async (event) => {
+          if (speechRec !== rec) return;
           gotResult = true;
           const spoken = event.results[0][0].transcript.trim();
-          if (!spoken || !speechVoiceActive) return;
-          if (/hindi|हिंदी|हिन्दी/i.test(spoken) && langSelect.value === "auto") {
-            currentLang = "hi-IN";
-            langSelect.value = "hi-IN";
-            langBadge.textContent = "HI-IN";
-          }
-          voiceStatusText.textContent = "Agent speaking…";
-          const reply = await sendChatTurn(spoken);
-          if (reply && speechVoiceActive) {
-            await speakText(reply, currentLang);
-          }
-          if (lastCallEnded) {
-            addMessage("tool", "Call ended automatically.");
-            stopVoice();
-            return;
+          if (!spoken || !speechVoiceActive || isProcessingTurn) return;
+          isProcessingTurn = true;
+          speechRec = null;
+          try {
+            if (/hindi|हिंदी|हिन्दी/i.test(spoken) && langSelect.value === "auto") {
+              currentLang = "hi-IN";
+              langSelect.value = "hi-IN";
+              langBadge.textContent = "HI-IN";
+            }
+            voiceStatusText.textContent = "Agent speaking…";
+            const reply = await sendChatTurn(spoken);
+            if (reply && speechVoiceActive) {
+              await speakText(reply, currentLang);
+            }
+            if (lastCallEnded) {
+              addMessage("tool", "Call ended automatically.");
+              stopVoice();
+              return;
+            }
+          } finally {
+            isProcessingTurn = false;
           }
           if (speechVoiceActive) {
             voiceStatusText.textContent = `Call active (${currentLang}) — listening…`;
-            listenLoop();
+            listenTimer = setTimeout(listenLoop, 300);
           }
         };
 
-        speechRec.onerror = (e) => {
+        rec.onerror = (e) => {
           if (e.error === "not-allowed") {
             addMessage("tool", "Microphone permission denied. Please allow mic access in your browser.");
             stopVoice();
           }
         };
 
-        speechRec.onend = () => {
-          if (speechVoiceActive && !gotResult && !isSpeaking) {
-            setTimeout(listenLoop, 250);
+        rec.onend = () => {
+          if (speechRec === rec) speechRec = null;
+          if (speechVoiceActive && !gotResult && !isSpeaking && !isProcessingTurn) {
+            listenTimer = setTimeout(listenLoop, 250);
           }
         };
 
         try {
-          speechRec.start();
+          rec.start();
         } catch (_) {}
       };
+      window._resumeListenLoop = listenLoop;
 
       (async () => {
+        isProcessingTurn = true;
         voiceStatusText.textContent = "Agent speaking…";
-        if (chatMessages.length === 0) {
-          const greeting = await sendChatTurn(null);
-          if (greeting && speechVoiceActive) await speakText(greeting);
-        } else {
-          const lastAssistant = [...chatMessages].reverse().find((m) => m.role === "assistant");
-          if (lastAssistant) await speakText(lastAssistant.content);
+        try {
+          if (chatMessages.length === 0) {
+            const greeting = await sendChatTurn(null);
+            if (greeting && speechVoiceActive) await speakText(greeting, currentLang);
+          } else {
+            const lastAssistant = [...chatMessages].reverse().find((m) => m.role === "assistant");
+            if (lastAssistant) await speakText(lastAssistant.content, currentLang);
+          }
+        } finally {
+          isProcessingTurn = false;
         }
         if (speechVoiceActive) {
-          voiceStatusText.textContent = "Call active — listening on microphone";
-          listenLoop();
+          voiceStatusText.textContent = `Call active (${currentLang}) — listening…`;
+          listenTimer = setTimeout(listenLoop, 300);
         }
       })();
     }
@@ -998,7 +1049,13 @@
     });
 
     function cleanupRealtimeAudio() {
-      if (voiceWs && voiceWs.readyState === WebSocket.OPEN) voiceWs.close();
+      if (voiceWs) {
+        voiceWs.onclose = null;
+        voiceWs.onmessage = null;
+        if (voiceWs.readyState === WebSocket.OPEN || voiceWs.readyState === WebSocket.CONNECTING) {
+          voiceWs.close();
+        }
+      }
       if (processorNode) processorNode.disconnect();
       if (audioCtx) audioCtx.close();
       voiceWs = null;
@@ -1007,8 +1064,14 @@
     }
 
     function stopVoice() {
+      speakSeq++;
       speechVoiceActive = false;
       isSpeaking = false;
+      isProcessingTurn = false;
+      if (listenTimer) {
+        clearTimeout(listenTimer);
+        listenTimer = null;
+      }
       if (activeAudio) {
         activeAudio.pause();
         activeAudio = null;
