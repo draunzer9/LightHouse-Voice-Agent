@@ -80,7 +80,6 @@ class RealtimeBridge:
             },
         }
         await openai_ws.send(json.dumps(session_update))
-        await openai_ws.send(json.dumps({"type": "response.create"}))
 
     async def _forward_twilio_to_openai(self, openai_ws) -> None:
         try:
@@ -92,6 +91,7 @@ class RealtimeBridge:
                 if event_type == "start":
                     self.stream_sid = data.get("start", {}).get("streamSid")
                     logger.info("Twilio stream started: %s", self.stream_sid)
+                    await openai_ws.send(json.dumps({"type": "response.create"}))
                 elif event_type == "media":
                     payload = data.get("media", {}).get("payload")
                     if payload:

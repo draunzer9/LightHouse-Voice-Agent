@@ -19,6 +19,24 @@ def _detect_reply_language(text: str) -> str:
     return "hi-IN" if re.search(r"[\u0900-\u097F]", text or "") else "en-IN"
 
 
+def _infer_session_language(
+    messages: List[Dict[str, Any]],
+    preferred_language: Optional[str] = None,
+) -> Optional[str]:
+    """Infer whether the prospect chose Hindi or English during the conversation."""
+    if preferred_language in ("hi-IN", "en-IN"):
+        return preferred_language
+    for m in reversed(messages):
+        if m.get("role") != "user":
+            continue
+        txt = (m.get("content") or "").lower()
+        if any(k in txt for k in ("hindi", "हिंदी", "हिन्दी")) or re.search(r"[\u0900-\u097F]", txt):
+            return "hi-IN"
+        if "english" in txt:
+            return "en-IN"
+    return None
+
+
 def _chat_tools_schema() -> List[Dict[str, Any]]:
     """Convert OpenAI Realtime tool definitions into Chat Completions tool format."""
     return [
@@ -360,6 +378,7 @@ async def run_text_chat_turn(
     preferred_language: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run one turn of the Lighthouse RMS agent via OpenAI, Gemini, or offline fallback."""
+    effective_lang = _infer_session_language(messages, preferred_language)
     if not settings.openai_api_key:
         if settings.gemini_api_key:
             return await _run_gemini_chat_turn(
@@ -369,10 +388,15 @@ async def run_text_chat_turn(
                 dispatcher=dispatcher,
                 hotel_name=hotel_name,
                 contact_name=contact_name,
-                preferred_language=preferred_language,
+                preferred_language=effective_lang,
             )
         return _offline_demo_turn(
-            messages, call_sid, phone_number, dispatcher, preferred_language=preferred_language
+            messages,
+            call_sid,
+            phone_number,
+            dispatcher,
+            hotel_name=hotel_name,
+            preferred_language=effective_lang,
         )
 
     system_msg = {
@@ -381,7 +405,7 @@ async def run_text_chat_turn(
             agent_name=settings.agent_name,
             hotel_name=hotel_name,
             contact_name=contact_name,
-            preferred_language=preferred_language,
+            preferred_language=effective_lang,
         ),
     }
     convo: List[Dict[str, Any]] = [system_msg, *messages]
@@ -553,20 +577,91 @@ async def _run_gemini_chat_turn(
     }
 
 
+def _next_weekday_str() -> str:
+    from datetime import date, timedelta
+
+    d = date.today() + timedelta(days=1)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return d.isoformat()
+
+
+def _extract_booking_fields(messages: List[Dict[str, Any]], default_hotel: Optional[str]) -> Dict[str, Optional[str]]:
+    """Extract name, designation, hotel_name, business_email, meeting_date, meeting_time from user turns."""
+    user_turns = [m.get("content", "") for m in messages if m.get("role") == "user"]
+    joined = "\n".join(user_turns)
+
+    email_match = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", joined)
+    date_match = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", joined)
+    time_24 = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", joined)
+    time_12 = re.search(r"\b(1[0-2]|[1-9])(?::([0-5]\d))?\s*(am|pm)\b", joined, re.IGNORECASE)
+
+    parsed_time: Optional[str] = None
+    if time_24:
+        parsed_time = f"{int(time_24.group(1)):02d}:{time_24.group(2)}"
+    elif time_12:
+        hr = int(time_12.group(1))
+        mins = time_12.group(2) or "00"
+        ampm = time_12.group(3).lower()
+        if ampm == "pm" and hr != 12:
+            hr += 12
+        elif ampm == "am" and hr == 12:
+            hr = 0
+        parsed_time = f"{hr:02d}:{mins}"
+
+    parsed_date: Optional[str] = date_match.group(1) if date_match else None
+    if not parsed_date and re.search(r"\b(tomorrow|kal|कल)\b", joined, re.IGNORECASE):
+        parsed_date = _next_weekday_str()
+
+    # Check if user replied directly to a specific prompt
+    name: Optional[str] = None
+    designation: Optional[str] = None
+    hotel_name: Optional[str] = default_hotel
+
+    name_match = re.search(r"(?:my name is|i am|i'm|this is|मेरा नाम)\s+([A-Za-z\u0900-\u097F]+(?:\s+[A-Za-z\u0900-\u097F]+)?)", joined, re.IGNORECASE)
+    if name_match:
+        name = name_match.group(1).strip()
+
+    for idx, msg in enumerate(messages):
+        if msg.get("role") != "user" or idx == 0:
+            continue
+        prev = (messages[idx - 1].get("content") or "").lower()
+        val = (msg.get("content") or "").strip()
+        if not val:
+            continue
+        if any(k in prev for k in ("full name", "your name", "पूरा नाम", "आपका नाम")) and not name and "@" not in val:
+            name = val
+        elif any(k in prev for k in ("designation", "role", "पद")) and not designation and "@" not in val:
+            designation = val
+        elif any(k in prev for k in ("hotel name", "होटल का नाम")) and "@" not in val:
+            hotel_name = val
+
+    return {
+        "name": name,
+        "designation": designation,
+        "hotel_name": hotel_name,
+        "business_email": email_match.group(0) if email_match else None,
+        "meeting_date": parsed_date,
+        "meeting_time": parsed_time,
+    }
+
+
 def _offline_demo_turn(
     messages: List[Dict[str, Any]],
     call_sid: str,
     phone_number: str,
     dispatcher: ToolDispatcher,
+    hotel_name: Optional[str] = None,
     preferred_language: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Deterministic local script fallback when no LLM API key is set."""
+    """Full multi-turn conversational fallback in English and Hindi when no LLM API key is set."""
     all_user_text = " ".join(
         m.get("content", "") for m in messages if m.get("role") == "user"
     ).lower()
     use_hindi = preferred_language == "hi-IN" or any(
         k in all_user_text for k in ("hindi", "हिंदी", "हिन्दी")
-    )
+    ) or bool(re.search(r"[\u0900-\u097F]", all_user_text))
+    lang = "hi-IN" if use_hindi else "en-IN"
 
     if not messages:
         if use_hindi:
@@ -578,6 +673,7 @@ def _offline_demo_turn(
                     "क्या मेरी बात होटल के रेवेन्यू मैनेजर या रूम प्राइसिंग संभालने वाले व्यक्ति से हो रही है?"
                 ),
                 "tool_events": [],
+                "call_ended": False,
             }
         return {
             "mode": "offline_demo",
@@ -588,57 +684,203 @@ def _offline_demo_turn(
                 "Would you prefer to speak in English or Hindi?"
             ),
             "tool_events": [],
+            "call_ended": False,
         }
 
-    last_user = messages[-1].get("content", "").lower()
+    last_user = (messages[-1].get("content") or "").strip().lower()
     tool_events: List[Dict[str, Any]] = []
 
-    if any(w in last_user for w in ("do not call", "don't call", "stop calling", "remove me")):
+    if any(w in last_user for w in ("do not call", "don't call", "stop calling", "remove me", "मत कॉल", "कॉल मत")):
         res = dispatcher.execute(
             call_sid, phone_number, "record_call_outcome",
             json.dumps({"outcome": "do_not_call", "do_not_call": True, "notes": "Offline sim DNC"}),
         )
         tool_events.append({"name": "record_call_outcome", "result": json.loads(res)})
+        end_res = dispatcher.execute(call_sid, phone_number, "end_call", json.dumps({"reason": "do_not_call"}))
+        tool_events.append({"name": "end_call", "result": json.loads(end_res)})
         return {
             "mode": "offline_demo",
-            "reply": "Absolutely, I understand. I've marked your number as do-not-call. Thank you for your time. Have a wonderful day.",
+            "language": lang,
+            "reply": (
+                "बिल्कुल, मैं समझता हूँ। मैंने आपका नंबर डू-नॉट-कॉल लिस्ट में डाल दिया है। आपके समय के लिए धन्यवाद, आपका दिन शुभ हो!"
+                if use_hindi
+                else "Absolutely, I understand. I've marked your number as do-not-call. Thank you for your time. Have a wonderful day!"
+            ),
             "tool_events": tool_events,
+            "call_ended": True,
         }
 
-    if any(w in last_user for w in ("not interested", "no thanks", "no thank you")):
+    if any(w in last_user for w in ("not interested", "no thanks", "no thank you", "दिलचस्पी नहीं", "नहीं चाहिए")):
         res = dispatcher.execute(
             call_sid, phone_number, "record_call_outcome",
             json.dumps({"outcome": "not_interested", "do_not_call": False}),
         )
         tool_events.append({"name": "record_call_outcome", "result": json.loads(res)})
+        end_res = dispatcher.execute(call_sid, phone_number, "end_call", json.dumps({"reason": "not_interested"}))
+        tool_events.append({"name": "end_call", "result": json.loads(end_res)})
         return {
             "mode": "offline_demo",
-            "reply": "Absolutely, I understand. Thank you for your time. Have a wonderful day.",
+            "language": lang,
+            "reply": (
+                "बिल्कुल, मैं समझता हूँ। आपके कीमती समय के लिए धन्यवाद। आपका दिन शुभ हो!"
+                if use_hindi
+                else "Absolutely, I understand. Thank you for your time. Have a wonderful day!"
+            ),
             "tool_events": tool_events,
+            "call_ended": True,
         }
 
-    if any(w in last_user for w in ("price", "pricing", "cost", "how much", "discount")):
+    is_pricing_question = (
+        any(w in last_user for w in ("price", "cost", "how much", "discount", "कीमत", "कितना", "फीस", "खर्च", "प्राइस क्या", "प्राइस कितना"))
+        or ("pricing" in last_user and "room pricing" not in last_user and "manage" not in last_user)
+    )
+    if is_pricing_question:
         res = dispatcher.execute(
             call_sid, phone_number, "lookup_product_faq",
             json.dumps({"topic": last_user}),
         )
         parsed = json.loads(res)
         tool_events.append({"name": "lookup_product_faq", "result": parsed})
-        return {"mode": "offline_demo", "reply": parsed["answer"], "tool_events": tool_events}
+        reply = (
+            "प्राइसिंग होटल की प्रॉपर्टी साइज़ और ज़रूरतों पर निर्भर करती है। हमारी सेल्स टीम 20 मिनट के डेमो में सही पैकेज बता सकती है। क्या आप डेमो शेड्यूल करना चाहेंगे?"
+            if use_hindi
+            else parsed["answer"] + " Would you like to schedule a short 20-minute demo?"
+        )
+        return {"mode": "offline_demo", "language": lang, "reply": reply, "tool_events": tool_events, "call_ended": False}
 
-    if any(w in last_user for w in ("later", "busy", "call back", "callback", "not now")):
+    if any(w in last_user for w in ("later", "busy", "call back", "callback", "not now", "बाद में", "व्यस्त", "अभी नहीं")):
         res = dispatcher.execute(
             call_sid, phone_number, "record_callback",
             json.dumps({"requested_time": "Next available business day", "notes": last_user}),
         )
         tool_events.append({"name": "record_callback", "result": json.loads(res)})
+        end_res = dispatcher.execute(call_sid, phone_number, "end_call", json.dumps({"reason": "callback_requested"}))
+        tool_events.append({"name": "end_call", "result": json.loads(end_res)})
         return {
             "mode": "offline_demo",
-            "reply": "No problem at all. I've noted your callback request. Thank you for your time. Have a great day!",
+            "language": lang,
+            "reply": (
+                "कोई बात नहीं! मैंने आपका कॉलबैक अनुरोध नोट कर लिया है। आपके समय के लिए धन्यवाद, नमस्ते!"
+                if use_hindi
+                else "No problem at all. I've noted your callback request. Thank you for your time. Have a great day!"
+            ),
             "tool_events": tool_events,
+            "call_ended": True,
         }
 
-    if len(messages) <= 2:
+    # Check if we're in the demo booking flow (only after the demo or booking fields were asked)
+    assistant_text = " ".join(m.get("content", "").lower() for m in messages if m.get("role") == "assistant")
+    asked_demo = any(
+        k in assistant_text
+        for k in (
+            "20-minute",
+            "20 मिनट",
+            "your full name",
+            "आपका पूरा नाम",
+            "designation",
+            "आपका पद",
+            "hotel name",
+            "होटल का नाम",
+            "business email",
+            "ईमेल",
+            "preferred date",
+            "किस तारीख",
+        )
+    )
+    wants_demo = any(
+        w in last_user
+        for w in ("yes", "sure", "okay", "ok", "schedule", "demo", "हाँ", "हां", "जी", "ठीक है", "डेमो", "शेड्यूल")
+    )
+    fields = _extract_booking_fields(messages, hotel_name)
+    has_any_booking_field = any([fields["business_email"], fields["meeting_date"], fields["meeting_time"], fields["name"], fields["designation"]])
+
+    if asked_demo and (wants_demo or has_any_booking_field):
+        # Ask for missing fields one step at a time
+        if not fields["name"]:
+            return {
+                "mode": "offline_demo",
+                "language": lang,
+                "reply": "बहुत बढ़िया! कृपया अपना पूरा नाम बताइए?" if use_hindi else "Wonderful! May I have your full name, please?",
+                "tool_events": [],
+                "call_ended": False,
+            }
+        if not fields["designation"]:
+            return {
+                "mode": "offline_demo",
+                "language": lang,
+                "reply": f"धन्यवाद {fields['name']} जी! होटल में आपका पद (Designation) क्या है?" if use_hindi else f"Thanks {fields['name']}! What is your designation at the hotel?",
+                "tool_events": [],
+                "call_ended": False,
+            }
+        if not fields["hotel_name"]:
+            return {
+                "mode": "offline_demo",
+                "language": lang,
+                "reply": "आपके होटल का नाम क्या है?" if use_hindi else "What is your hotel name?",
+                "tool_events": [],
+                "call_ended": False,
+            }
+        if not fields["business_email"]:
+            return {
+                "mode": "offline_demo",
+                "language": lang,
+                "reply": "कृपया अपना बिज़नेस ईमेल पता बताइए (या चैट बॉक्स में टाइप करें) ताकि हम कैलेंडर इनवाइट भेज सकें।" if use_hindi else "What is your business email address so we can send the calendar invite?",
+                "tool_events": [],
+                "call_ended": False,
+            }
+        if not fields["meeting_date"] or not fields["meeting_time"]:
+            return {
+                "mode": "offline_demo",
+                "language": lang,
+                "reply": "आप किस तारीख (YYYY-MM-DD) और समय (जैसे 14:00 या 3 PM) पर डेमो रखना चाहेंगे?" if use_hindi else "What preferred date (YYYY-MM-DD) and time (e.g., 14:00 or 3 PM) works best for you?",
+                "tool_events": [],
+                "call_ended": False,
+            }
+
+        # All 6 fields collected -> check calendar & book!
+        avail_raw = dispatcher.execute(
+            call_sid, phone_number, "check_calendar_availability",
+            json.dumps({"meeting_date": fields["meeting_date"], "meeting_time": fields["meeting_time"]}),
+        )
+        avail = json.loads(avail_raw)
+        tool_events.append({"name": "check_calendar_availability", "result": avail})
+        if not avail.get("available"):
+            slots = ", ".join(avail.get("suggested_slots") or []) or "none"
+            return {
+                "mode": "offline_demo",
+                "language": lang,
+                "reply": (
+                    f"माफ़ कीजिए, {fields['meeting_date']} को {fields['meeting_time']} उपलब्ध नहीं है। उपलब्ध समय: {slots}। कृपया कोई दूसरा समय चुनें।"
+                    if use_hindi
+                    else f"Sorry, {avail.get('message')} Please pick another available date or time."
+                ),
+                "tool_events": tool_events,
+                "call_ended": False,
+            }
+
+        book_raw = dispatcher.execute(
+            call_sid, phone_number, "book_demo",
+            json.dumps(fields),
+        )
+        book = json.loads(book_raw)
+        tool_events.append({"name": "book_demo", "result": book})
+        end_raw = dispatcher.execute(call_sid, phone_number, "end_call", json.dumps({"reason": "demo_scheduled"}))
+        tool_events.append({"name": "end_call", "result": json.loads(end_raw)})
+        return {
+            "mode": "offline_demo",
+            "language": lang,
+            "reply": (
+                f"धन्यवाद! आपकी मीटिंग {fields['meeting_date']} को {fields['meeting_time']} बजे शेड्यूल हो गई है और कैलेंडर इनवाइट {fields['business_email']} पर भेज दिया गया है। नमस्ते!"
+                if use_hindi
+                else f"Thank you! Your meeting has been scheduled for {fields['meeting_date']} at {fields['meeting_time']}. You will receive a confirmation shortly. Have a great day!"
+            ),
+            "tool_events": tool_events,
+            "call_ended": True,
+        }
+
+    # Discovery & Product Introduction progression
+    user_count = sum(1 for m in messages if m.get("role") == "user")
+    if user_count == 1:
         if use_hindi:
             return {
                 "mode": "offline_demo",
@@ -646,31 +888,55 @@ def _offline_demo_turn(
                 "reply": (
                     f"नमस्ते! मेरा नाम {settings.agent_name} है और मैं Lighthouse से बोल रहा हूँ। "
                     "हमारा Revenue Management System मार्केट डिमांड और कॉम्पिटिटर रेट्स के हिसाब से रूम रेट्स को ऑटोमैटिकली एडजस्ट करने में मदद करता है। "
-                    "क्या मैं पूछ सकता हूँ कि अभी आपके होटल में रूम प्राइसिंग कैसे मैनेज की जाती है?"
+                    "क्या मैं पूछ सकता हूँ कि अभी आपके होटल में रूम प्राइसिंग कैसे मैनेज की जाती है—मैनुअली या किसी सॉफ्टवेयर से?"
                 ),
                 "tool_events": [],
+                "call_ended": False,
             }
         return {
             "mode": "offline_demo",
             "language": "en-IN",
             "reply": (
-                f"Hello! My name is {settings.agent_name}, and I'm an AI calling assistant from Lighthouse. "
-                "We work with hotels to help them make smarter pricing decisions through our Revenue Management System, "
-                "automatically adjusting room rates based on market demand and competitor pricing. "
-                "May I ask how your hotel currently manages room pricing?"
+                f"Hello! My name is {settings.agent_name}, calling from Lighthouse. "
+                "We help hotels automate room rate adjustments based on market demand and competitor pricing, saving teams hours of manual work. "
+                "May I ask how your hotel currently manages room pricing—manually or using an RMS?"
             ),
             "tool_events": [],
+            "call_ended": False,
+        }
+
+    if user_count == 2:
+        if use_hindi:
+            return {
+                "mode": "offline_demo",
+                "language": "hi-IN",
+                "reply": (
+                    "समझ गया, बिल्कुल! क्या आप नियमित रूप से कॉम्पिटिटर्स के रेट्स और मार्केट डिमांड को ट्रैक करते हैं, "
+                    "या इसमें ज़्यादा समय लगता है?"
+                ),
+                "tool_events": [],
+                "call_ended": False,
+            }
+        return {
+            "mode": "offline_demo",
+            "language": "en-IN",
+            "reply": (
+                "Got it—thank you for sharing that. Do you currently track competitor rates and demand shifts manually, or does it take up a lot of your team's time?"
+            ),
+            "tool_events": [],
+            "call_ended": False,
         }
 
     return {
         "mode": "offline_demo",
-        "language": "hi-IN" if use_hindi else "en-IN",
+        "language": lang,
         "reply": (
-            "क्या आप हमारी सेल्स टीम के साथ 20 मिनट के ऑनलाइन डेमो के लिए समय शेड्यूल करना चाहेंगे? "
-            "(पूरे लाइव AI और हिंदी वॉइस के लिए .env में GEMINI_API_KEY या OPENAI_API_KEY सेट करें।)"
+            "यही वह जगह है जहाँ Lighthouse मदद कर सकता है—आपकी प्राइसिंग रणनीति के अनुसार मार्केट देखकर रेट्स एडजस्ट होते हैं। "
+            "क्या आप हमारी सेल्स टीम के साथ 20 मिनट के ऑनलाइन डेमो के लिए समय शेड्यूल करना चाहेंगे?"
             if use_hindi
-            else "That's exactly where Lighthouse may be useful. Would you be interested in scheduling a short "
-            "20-minute online demonstration with our sales team? (Add OPENAI_API_KEY or GEMINI_API_KEY in .env for full live AI.)"
+            else "That's exactly where Lighthouse may be useful—adjusting rates dynamically according to your pricing rules. "
+            "Would you be interested in scheduling a short 20-minute online demonstration with our sales team?"
         ),
         "tool_events": [],
+        "call_ended": False,
     }

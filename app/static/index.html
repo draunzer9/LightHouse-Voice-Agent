@@ -703,16 +703,36 @@
       const text = chatInput.value.trim();
       if (!text) return;
       chatInput.value = "";
-      await sendChatTurn(text);
+      if (/hindi|हिंदी|हिन्दी/i.test(text) && langSelect.value === "auto") {
+        currentLang = "hi-IN";
+        langSelect.value = "hi-IN";
+        langBadge.textContent = "HI-IN";
+      }
+      if (speechVoiceActive && speechRec) {
+        try { speechRec.abort(); } catch (_) {}
+      }
+      const reply = await sendChatTurn(text);
+      if (speechVoiceActive && reply) {
+        voiceStatusText.textContent = "Agent speaking…";
+        await speakText(reply, currentLang);
+        if (lastCallEnded) {
+          addMessage("tool", "Call ended automatically.");
+          stopVoice();
+          return;
+        }
+        voiceStatusText.textContent = `Call active (${currentLang}) — listening…`;
+      } else if (lastCallEnded) {
+        addMessage("tool", "Call ended automatically.");
+      }
     });
 
     resetChatBtn.addEventListener("click", async () => {
       stopVoice();
       callSid = "LOCAL-" + Math.random().toString(36).slice(2, 10);
       chatMessages = [];
-      currentLang = "en-IN";
       lastCallEnded = false;
-      langBadge.textContent = "EN-IN / HI-IN";
+      currentLang = langSelect.value === "hi-IN" ? "hi-IN" : "en-IN";
+      langBadge.textContent = langSelect.value === "auto" ? "EN-IN / HI-IN" : currentLang.toUpperCase();
       transcriptEl.innerHTML = "";
       await sendChatTurn(null);
     });
@@ -852,6 +872,11 @@
           gotResult = true;
           const spoken = event.results[0][0].transcript.trim();
           if (!spoken || !speechVoiceActive) return;
+          if (/hindi|हिंदी|हिन्दी/i.test(spoken) && langSelect.value === "auto") {
+            currentLang = "hi-IN";
+            langSelect.value = "hi-IN";
+            langBadge.textContent = "HI-IN";
+          }
           voiceStatusText.textContent = "Agent speaking…";
           const reply = await sendChatTurn(spoken);
           if (reply && speechVoiceActive) {

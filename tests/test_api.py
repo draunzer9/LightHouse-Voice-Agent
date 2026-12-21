@@ -56,7 +56,11 @@ def test_twilio_voice_webhook_returns_stream_twiml(tmp_path):
     assert "/ws/media-stream/CA_VOICE_99" in resp.text
 
 
-def test_local_simulator_ui_and_offline_chat(tmp_path):
+def test_local_simulator_ui_and_offline_chat(tmp_path, monkeypatch):
+    from app import config as app_config
+
+    monkeypatch.setattr(app_config.settings, "openai_api_key", "")
+    monkeypatch.setattr(app_config.settings, "gemini_api_key", "")
     app = create_app(database_path=str(tmp_path / "sim.db"), twilio_client=FakeTwilioClient())
     client = TestClient(app)
 
@@ -98,12 +102,74 @@ def test_local_simulator_ui_and_offline_chat(tmp_path):
     assert chat_hi.json()["language"] == "hi-IN"
     assert "नमस्ते" in chat_hi.json()["reply"]
 
-    # Local macOS TTS endpoint (if 'say' is available)
+    # Local macOS / gTTS endpoint
     tts_resp = client.post(
         "/simulator/tts",
         json={"text": "नमस्ते! मैं Alex बोल रहा हूँ।", "language": "hi-IN"},
     )
-    assert tts_resp.status_code in (200, 404)
+    assert tts_resp.status_code in (200, 503)
     if tts_resp.status_code == 200:
-        assert tts_resp.headers["content-type"] == "audio/mp4"
+        assert tts_resp.headers["content-type"] in ("audio/mp4", "audio/mpeg")
         assert len(tts_resp.content) > 1000
+
+
+def test_offline_full_hindi_and_english_booking_workflow(tmp_path, monkeypatch):
+    from app import config as app_config
+
+    monkeypatch.setattr(app_config.settings, "openai_api_key", "")
+    monkeypatch.setattr(app_config.settings, "gemini_api_key", "")
+
+    app = create_app(database_path=str(tmp_path / "flow.db"), twilio_client=FakeTwilioClient())
+    client = TestClient(app)
+
+    # Turn 1: greeting -> user chooses Hindi
+    convo = []
+    r1 = client.post("/simulator/chat", json={"call_sid": "H1", "messages": convo}).json()
+    convo.append({"role": "assistant", "content": r1["reply"]})
+    convo.append({"role": "user", "content": "Hindi"})
+
+    # Turn 2: product intro in Hindi
+    r2 = client.post("/simulator/chat", json={"call_sid": "H1", "messages": convo}).json()
+    assert r2["language"] == "hi-IN"
+    assert "नमस्ते" in r2["reply"]
+    convo.append({"role": "assistant", "content": r2["reply"]})
+    convo.append({"role": "user", "content": "हम मैनुअल प्राइसिंग करते हैं"})
+
+    # Turn 3: discovery follow-up in Hindi
+    r3 = client.post("/simulator/chat", json={"call_sid": "H1", "messages": convo}).json()
+    assert r3["language"] == "hi-IN"
+    convo.append({"role": "assistant", "content": r3["reply"]})
+    convo.append({"role": "user", "content": "हाँ ज़्यादा समय लगता है"})
+
+    # Turn 4: demo request in Hindi
+    r4 = client.post("/simulator/chat", json={"call_sid": "H1", "messages": convo}).json()
+    assert "20 मिनट" in r4["reply"]
+    convo.append({"role": "assistant", "content": r4["reply"]})
+    convo.append({"role": "user", "content": "हाँ डेमो शेड्यूल कर दीजिए"})
+
+    # Turn 5: asks for name -> user provides all details
+    r5 = client.post("/simulator/chat", json={"call_sid": "H1", "messages": convo}).json()
+    assert "नाम" in r5["reply"]
+    convo.append({"role": "assistant", "content": r5["reply"]})
+    convo.append({"role": "user", "content": "Anish"})
+
+    r6 = client.post("/simulator/chat", json={"call_sid": "H1", "hotel_name": "Taj", "messages": convo}).json()
+    assert "पद" in r6["reply"]
+    convo.append({"role": "assistant", "content": r6["reply"]})
+    convo.append({"role": "user", "content": "Revenue Manager"})
+
+    r7 = client.post("/simulator/chat", json={"call_sid": "H1", "hotel_name": "Taj", "messages": convo}).json()
+    assert "ईमेल" in r7["reply"]
+    convo.append({"role": "assistant", "content": r7["reply"]})
+    convo.append({"role": "user", "content": "anish@taj.example.com"})
+
+    r8 = client.post("/simulator/chat", json={"call_sid": "H1", "hotel_name": "Taj", "messages": convo}).json()
+    assert "तारीख" in r8["reply"]
+    convo.append({"role": "assistant", "content": r8["reply"]})
+    convo.append({"role": "user", "content": "2026-12-23 at 15:00"})
+
+    r9 = client.post("/simulator/chat", json={"call_sid": "H1", "hotel_name": "Taj", "messages": convo}).json()
+    assert r9["call_ended"] is True
+    assert r9["language"] == "hi-IN"
+    assert any(ev["name"] == "book_demo" for ev in r9["tool_events"])
+    assert len(app.state.storage.list_demo_bookings()) == 1

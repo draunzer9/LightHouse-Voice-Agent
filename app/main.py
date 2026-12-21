@@ -1,4 +1,5 @@
 import asyncio
+from io import BytesIO
 import os
 from pathlib import Path
 import shutil
@@ -71,10 +72,16 @@ def create_app(
     def _get_twilio_client() -> Any:
         if twilio_client is not None:
             return twilio_client
+        if settings.twilio_account_sid and settings.twilio_api_key_sid and settings.twilio_api_key_secret:
+            return TwilioClient(
+                settings.twilio_api_key_sid,
+                settings.twilio_api_key_secret,
+                settings.twilio_account_sid,
+            )
         if not settings.twilio_account_sid or not settings.twilio_auth_token:
             raise HTTPException(
                 status_code=500,
-                detail="TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN must be configured.",
+                detail="Configure TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN (or TWILIO_API_KEY_SID + TWILIO_API_KEY_SECRET).",
             )
         return TwilioClient(settings.twilio_account_sid, settings.twilio_auth_token)
 
@@ -106,39 +113,54 @@ def create_app(
 
     @app.post("/simulator/tts")
     async def simulator_tts(req: TtsRequest) -> Response:
-        say_bin = shutil.which("say")
-        if not say_bin or not req.text.strip():
-            raise HTTPException(status_code=404, detail="Local TTS unavailable.")
+        text = req.text.strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Text is required.")
 
-        voice = "Lekha" if req.language == "hi-IN" else "Rishi"
-        with tempfile.NamedTemporaryFile(suffix=".m4a", delete=False) as tmp:
-            tmp_path = tmp.name
+        say_bin = shutil.which("say")
+        if say_bin:
+            voice = "Lekha" if req.language == "hi-IN" else "Rishi"
+            with tempfile.NamedTemporaryFile(suffix=".m4a", delete=False) as tmp:
+                tmp_path = tmp.name
+
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    say_bin,
+                    "-v",
+                    voice,
+                    "-o",
+                    tmp_path,
+                    "--data-format=aac",
+                    text,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                _, stderr = await proc.communicate()
+                if proc.returncode == 0:
+                    audio_bytes = Path(tmp_path).read_bytes()
+                    return Response(content=audio_bytes, media_type="audio/mp4")
+            finally:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
         try:
-            proc = await asyncio.create_subprocess_exec(
-                say_bin,
-                "-v",
-                voice,
-                "-o",
-                tmp_path,
-                "--data-format=aac",
-                req.text,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _, stderr = await proc.communicate()
-            if proc.returncode != 0:
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"TTS failed: {stderr.decode('utf-8', errors='ignore')}",
-                )
-            audio_bytes = Path(tmp_path).read_bytes()
-            return Response(content=audio_bytes, media_type="audio/mp4")
-        finally:
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+            from gtts import gTTS
+
+            def _synthesize_gtts() -> bytes:
+                buf = BytesIO()
+                if req.language == "hi-IN":
+                    tts = gTTS(text=text, lang="hi")
+                else:
+                    tts = gTTS(text=text, lang="en", tld="co.in")
+                tts.write_to_fp(buf)
+                return buf.getvalue()
+
+            mp3_bytes = await asyncio.to_thread(_synthesize_gtts)
+            return Response(content=mp3_bytes, media_type="audio/mpeg")
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"TTS unavailable: {exc}")
 
     @app.websocket("/ws/local-voice/{call_sid}")
     async def local_voice_ws(websocket: WebSocket, call_sid: str) -> None:
