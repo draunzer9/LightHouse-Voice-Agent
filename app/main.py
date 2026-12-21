@@ -117,34 +117,6 @@ def create_app(
         if not text:
             raise HTTPException(status_code=400, detail="Text is required.")
 
-        say_bin = shutil.which("say")
-        if say_bin:
-            voice = "Lekha" if req.language == "hi-IN" else "Rishi"
-            with tempfile.NamedTemporaryFile(suffix=".m4a", delete=False) as tmp:
-                tmp_path = tmp.name
-
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    say_bin,
-                    "-v",
-                    voice,
-                    "-o",
-                    tmp_path,
-                    "--data-format=aac",
-                    text,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                _, stderr = await proc.communicate()
-                if proc.returncode == 0:
-                    audio_bytes = Path(tmp_path).read_bytes()
-                    return Response(content=audio_bytes, media_type="audio/mp4")
-            finally:
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-
         try:
             from gtts import gTTS
 
@@ -159,8 +131,38 @@ def create_app(
 
             mp3_bytes = await asyncio.to_thread(_synthesize_gtts)
             return Response(content=mp3_bytes, media_type="audio/mpeg")
-        except Exception as exc:
-            raise HTTPException(status_code=503, detail=f"TTS unavailable: {exc}")
+        except Exception:
+            pass
+
+        say_bin = shutil.which("say")
+        if say_bin:
+            voice = "Lekha" if req.language == "hi-IN" else "Rishi"
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                tmp_path = tmp.name
+
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    say_bin,
+                    "-v",
+                    voice,
+                    "-o",
+                    tmp_path,
+                    "--data-format=LEI16@22050",
+                    text,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                await proc.communicate()
+                if proc.returncode == 0:
+                    audio_bytes = Path(tmp_path).read_bytes()
+                    return Response(content=audio_bytes, media_type="audio/wav")
+            finally:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
+        raise HTTPException(status_code=503, detail="TTS unavailable.")
 
     @app.websocket("/ws/local-voice/{call_sid}")
     async def local_voice_ws(websocket: WebSocket, call_sid: str) -> None:
@@ -184,8 +186,13 @@ def create_app(
         await bridge.run()
 
     @app.get("/health")
-    def health() -> Dict[str, str]:
-        return {"status": "ok", "agent_name": settings.agent_name}
+    def health() -> Dict[str, Any]:
+        return {
+            "status": "ok",
+            "agent_name": settings.agent_name,
+            "realtime_voice_enabled": bool(settings.openai_api_key),
+            "llm_mode": "openai" if settings.openai_api_key else ("gemini" if settings.gemini_api_key else "offline_demo"),
+        }
 
     @app.post("/calls/outbound", response_model=OutboundCallResponse)
     def initiate_outbound_call(req: OutboundCallRequest) -> OutboundCallResponse:

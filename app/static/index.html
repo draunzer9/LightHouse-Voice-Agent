@@ -898,20 +898,32 @@
           try { speechRec.abort(); } catch (_) {}
           speechRec = null;
         }
-        let gotResult = false;
+
+        const lastAssistantText = ([...chatMessages].reverse().find((m) => m.role === "assistant")?.content || "").toLowerCase();
+        const expectingEmail = lastAssistantText.includes("email") || lastAssistantText.includes("ईमेल");
+        const silenceMs = expectingEmail ? 2600 : 1600;
+
+        let finalBuffer = "";
+        let flushTimer = null;
+        let flushed = false;
         const rec = new SpeechRec();
         speechRec = rec;
         rec.lang = currentLang;
-        rec.interimResults = false;
-        rec.continuous = false;
+        rec.interimResults = true;
+        rec.continuous = true;
 
-        rec.onresult = async (event) => {
-          if (speechRec !== rec) return;
-          gotResult = true;
-          const spoken = event.results[0][0].transcript.trim();
+        const flushUtterance = async () => {
+          if (flushed) return;
+          const spoken = finalBuffer.trim();
           if (!spoken || !speechVoiceActive || isProcessingTurn) return;
+          flushed = true;
+          if (flushTimer) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
           isProcessingTurn = true;
           speechRec = null;
+          try { rec.abort(); } catch (_) {}
           try {
             if (/hindi|हिंदी|हिन्दी/i.test(spoken) && langSelect.value === "auto") {
               currentLang = "hi-IN";
@@ -937,6 +949,27 @@
           }
         };
 
+        rec.onresult = (event) => {
+          if (speechRec !== rec || flushed) return;
+          let interim = "";
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const transcript = event.results[i][0].transcript;
+            if (event.results[i].isFinal) {
+              finalBuffer += (finalBuffer ? " " : "") + transcript.trim();
+            } else {
+              interim += transcript;
+            }
+          }
+          const preview = (finalBuffer + " " + interim).trim();
+          if (preview) {
+            voiceStatusText.textContent = `Hearing: ${preview}`;
+          }
+          if (flushTimer) clearTimeout(flushTimer);
+          if (finalBuffer.trim()) {
+            flushTimer = setTimeout(flushUtterance, silenceMs);
+          }
+        };
+
         rec.onerror = (e) => {
           if (e.error === "not-allowed") {
             addMessage("tool", "Microphone permission denied. Please allow mic access in your browser.");
@@ -946,7 +979,15 @@
 
         rec.onend = () => {
           if (speechRec === rec) speechRec = null;
-          if (speechVoiceActive && !gotResult && !isSpeaking && !isProcessingTurn) {
+          if (flushTimer) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          if (!flushed && finalBuffer.trim() && speechVoiceActive && !isProcessingTurn) {
+            flushUtterance();
+            return;
+          }
+          if (speechVoiceActive && !flushed && !isSpeaking && !isProcessingTurn) {
             listenTimer = setTimeout(listenLoop, 250);
           }
         };
@@ -982,6 +1023,17 @@
       startVoiceBtn.disabled = true;
       stopVoiceBtn.disabled = false;
       realtimeAudioReceived = false;
+
+      let useRealtimeWs = false;
+      try {
+        const health = await fetch("/health").then((r) => r.json());
+        useRealtimeWs = Boolean(health.realtime_voice_enabled);
+      } catch (_) {}
+
+      if (!useRealtimeWs) {
+        startBrowserSpeechVoice();
+        return;
+      }
 
       try {
         mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1058,6 +1110,10 @@
       }
       if (processorNode) processorNode.disconnect();
       if (audioCtx) audioCtx.close();
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
       voiceWs = null;
       processorNode = null;
       audioCtx = null;

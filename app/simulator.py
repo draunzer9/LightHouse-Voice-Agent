@@ -2,7 +2,9 @@ import asyncio
 import json
 import logging
 import re
+import ssl
 from typing import Any, Dict, List, Optional
+import certifi
 from fastapi import WebSocket, WebSocketDisconnect
 import httpx
 import websockets
@@ -12,6 +14,43 @@ from app.prompts import REALTIME_TOOLS, build_system_prompt
 from app.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
+_SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+
+
+def _normalize_spoken_email(text: str) -> str:
+    """Convert common spoken email phrases into a clean email address string."""
+    if not text:
+        return text
+    cleaned = text
+    # Hindi & English spoken '@' and '.'
+    cleaned = re.sub(r"\b(?:at the rate of|at the rate|at)\b", "@", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?:ऐट द रेट|एट द रेट|ऐट|एट)", "@", cleaned)
+    cleaned = re.sub(r"\bdot\b", ".", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"डॉट", ".", cleaned)
+    # Collapse spaces around '@' and '.' inside email-like fragments
+    cleaned = re.sub(r"\s*@\s*", "@", cleaned)
+    cleaned = re.sub(r"\s*\.\s*", ".", cleaned)
+    # Handle common spoken domains preceded by spaces in the local part
+    match = re.search(
+        r"([A-Za-z0-9._+-]+(?:\s+[A-Za-z0-9._+-]+){0,4})@([A-Za-z0-9.-]+\.[A-Za-z]{2,})",
+        cleaned,
+    )
+    if match:
+        tokens = match.group(1).split()
+        # Drop leading conversational filler words before the email username
+        filler = {"my", "email", "mail", "id", "is", "address", "its", "it's", "send", "to", "mera", "emailid", "please", "yes"}
+        while len(tokens) > 1 and tokens[0].lower() in filler:
+            tokens.pop(0)
+        compact_local = "".join(tokens).lower()
+        domain = match.group(2).lower()
+        candidate = f"{compact_local}@{domain}"
+        prefix = cleaned[: match.start()]
+        dropped_count = len(match.group(1).split()) - len(tokens)
+        if dropped_count:
+            dropped = " ".join(match.group(1).split()[:dropped_count]) + " "
+            prefix += dropped
+        return prefix + candidate + cleaned[match.end() :]
+    return text
 
 
 def _detect_reply_language(text: str) -> str:
@@ -123,7 +162,7 @@ class LocalVoiceBridge:
             "OpenAI-Beta": "realtime=v1",
         }
 
-        async with websockets.connect(openai_url, additional_headers=headers) as openai_ws:
+        async with websockets.connect(openai_url, additional_headers=headers, ssl=_SSL_CONTEXT) as openai_ws:
             await openai_ws.send(
                 json.dumps(
                     {
@@ -248,7 +287,7 @@ class LocalVoiceBridge:
             "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             f"?key={settings.gemini_api_key}"
         )
-        async with websockets.connect(gemini_url) as gemini_ws:
+        async with websockets.connect(gemini_url, ssl=_SSL_CONTEXT) as gemini_ws:
             setup_msg = {
                 "setup": {
                     "model": settings.gemini_live_model,
@@ -379,10 +418,16 @@ async def run_text_chat_turn(
 ) -> Dict[str, Any]:
     """Run one turn of the Lighthouse RMS agent via OpenAI, Gemini, or offline fallback."""
     effective_lang = _infer_session_language(messages, preferred_language)
+    normalized_messages = [
+        {**m, "content": _normalize_spoken_email(m.get("content", ""))}
+        if m.get("role") == "user"
+        else m
+        for m in messages
+    ]
     if not settings.openai_api_key:
         if settings.gemini_api_key:
             return await _run_gemini_chat_turn(
-                messages=messages,
+                messages=normalized_messages,
                 call_sid=call_sid,
                 phone_number=phone_number,
                 dispatcher=dispatcher,
@@ -391,7 +436,7 @@ async def run_text_chat_turn(
                 preferred_language=effective_lang,
             )
         return _offline_demo_turn(
-            messages,
+            normalized_messages,
             call_sid,
             phone_number,
             dispatcher,
@@ -408,7 +453,7 @@ async def run_text_chat_turn(
             preferred_language=effective_lang,
         ),
     }
-    convo: List[Dict[str, Any]] = [system_msg, *messages]
+    convo: List[Dict[str, Any]] = [system_msg, *normalized_messages]
     tool_events: List[Dict[str, Any]] = []
     tools = _chat_tools_schema()
 

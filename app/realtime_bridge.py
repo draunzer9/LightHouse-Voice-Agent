@@ -1,7 +1,9 @@
 import asyncio
 import json
 import logging
+import ssl
 from typing import Optional
+import certifi
 from fastapi import WebSocket, WebSocketDisconnect
 import websockets
 
@@ -10,6 +12,7 @@ from app.prompts import REALTIME_TOOLS, build_system_prompt
 from app.tools import ToolDispatcher
 
 logger = logging.getLogger(__name__)
+_SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
 
 
 class RealtimeBridge:
@@ -43,7 +46,7 @@ class RealtimeBridge:
             "OpenAI-Beta": "realtime=v1",
         }
 
-        async with websockets.connect(openai_url, additional_headers=headers) as openai_ws:
+        async with websockets.connect(openai_url, additional_headers=headers, ssl=_SSL_CONTEXT) as openai_ws:
             await self._initialize_openai_session(openai_ws)
 
             twilio_task = asyncio.create_task(self._forward_twilio_to_openai(openai_ws))

@@ -173,3 +173,14 @@ def test_offline_full_hindi_and_english_booking_workflow(tmp_path, monkeypatch):
     assert r9["language"] == "hi-IN"
     assert any(ev["name"] == "book_demo" for ev in r9["tool_events"])
     assert len(app.state.storage.list_demo_bookings()) == 1
+
+
+def test_normalize_spoken_email():
+    from app.simulator import _normalize_spoken_email
+
+    assert (
+        _normalize_spoken_email("my email is anish gaya 1997 at the rate gmail dot com")
+        == "my email is anishgaya1997@gmail.com"
+    )
+    assert _normalize_spoken_email("anish dot kumar at hotel dot com") == "anish.kumar@hotel.com"
+    assert _normalize_spoken_email("maya@oceanview.example.com") == "maya@oceanview.example.com"
