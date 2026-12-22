@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def build_ics_invite(booking: DemoBooking, organizer_email: str) -> str:
-    """Build an RFC 5545 .ics calendar invite for a 20-minute Lighthouse RMS demo."""
+    """Build an RFC 5545 .ics calendar invite for a 20-minute Ysnolja cloud solution RMS demo."""
     start_dt = datetime.strptime(
         f"{booking.meeting_date} {booking.meeting_time}", "%Y-%m-%d %H:%M"
     ).replace(tzinfo=timezone.utc)
@@ -25,17 +25,17 @@ def build_ics_invite(booking: DemoBooking, organizer_email: str) -> str:
     return (
         "BEGIN:VCALENDAR\r\n"
         "VERSION:2.0\r\n"
-        "PRODID:-//Lighthouse//RMS Sales Campaign//EN\r\n"
+        "PRODID:-//Ysnolja cloud solution//RMS Sales Campaign//EN\r\n"
         "METHOD:REQUEST\r\n"
         "BEGIN:VEVENT\r\n"
-        f"UID:{booking.calendar_event_id}@lighthouse.example.com\r\n"
+        f"UID:{booking.calendar_event_id}@ysnolja.example.com\r\n"
         f"DTSTAMP:{now_dt.strftime(fmt)}\r\n"
         f"DTSTART:{start_dt.strftime(fmt)}\r\n"
         f"DTEND:{end_dt.strftime(fmt)}\r\n"
-        f"SUMMARY:Lighthouse RMS Product Demonstration - {booking.hotel_name}\r\n"
-        f"DESCRIPTION:20-minute online Lighthouse Revenue Management System (RMS) demonstration "
+        f"SUMMARY:Ysnolja cloud solution RMS Product Demonstration - {booking.hotel_name}\r\n"
+        f"DESCRIPTION:20-minute online Ysnolja cloud solution Revenue Management System (RMS) demonstration "
         f"for {booking.name} ({booking.designation}) at {booking.hotel_name}.\r\n"
-        f"ORGANIZER;CN=Lighthouse Sales:mailto:{organizer_email}\r\n"
+        f"ORGANIZER;CN=Ysnolja cloud solution Sales:mailto:{organizer_email}\r\n"
         f"ATTENDEE;CN={booking.name};RSVP=TRUE:mailto:{booking.business_email}\r\n"
         "STATUS:CONFIRMED\r\n"
         "END:VEVENT\r\n"
@@ -50,9 +50,9 @@ def build_google_calendar_link(booking: DemoBooking) -> str:
     fmt = "%Y%m%dT%H%M%S"
     params = {
         "action": "TEMPLATE",
-        "text": f"Lighthouse RMS Product Demonstration - {booking.hotel_name}",
+        "text": f"Ysnolja cloud solution RMS Product Demonstration - {booking.hotel_name}",
         "dates": f"{start_dt.strftime(fmt)}/{end_dt.strftime(fmt)}",
-        "details": f"20-minute Lighthouse RMS demo for {booking.name} ({booking.designation}) at {booking.hotel_name}.",
+        "details": f"20-minute Ysnolja cloud solution RMS demo for {booking.name} ({booking.designation}) at {booking.hotel_name}.",
         "add": booking.business_email,
     }
     return f"https://calendar.google.com/calendar/render?{urlencode(params)}"
@@ -63,7 +63,7 @@ def send_calendar_invite(booking: DemoBooking, invites_dir: str | None = None) -
 
     Returns (invite_sent, status_message, ics_file_path).
     """
-    organizer = settings.smtp_from or settings.smtp_user or "sales@lighthouse.example.com"
+    organizer = settings.smtp_from or settings.smtp_user or "sales@ysnolja.example.com"
     ics_content = build_ics_invite(booking, organizer_email=organizer)
 
     out_dir = Path(invites_dir or settings.invites_dir)
@@ -97,16 +97,16 @@ def send_calendar_invite(booking: DemoBooking, invites_dir: str | None = None) -
         )
 
     msg = EmailMessage()
-    msg["Subject"] = f"Calendar Invite: Lighthouse RMS Demo ({booking.meeting_date} {booking.meeting_time})"
+    msg["Subject"] = f"Calendar Invite: Ysnolja cloud solution RMS Demo ({booking.meeting_date} {booking.meeting_time})"
     msg["From"] = organizer
     msg["To"] = booking.business_email
     msg.set_content(
         f"Hello {booking.name},\n\n"
-        f"Thank you for scheduling a 20-minute Lighthouse RMS online demonstration for {booking.hotel_name}.\n"
+        f"Thank you for scheduling a 20-minute Ysnolja cloud solution RMS online demonstration for {booking.hotel_name}.\n"
         f"Date: {booking.meeting_date}\n"
         f"Time: {booking.meeting_time} ({settings.sales_rep_timezone})\n\n"
         "Please find the calendar invitation attached.\n\n"
-        "Best regards,\nLighthouse Sales Team"
+        "Best regards,\nYsnolja cloud solution Sales Team"
     )
     msg.add_attachment(
         ics_content.encode("utf-8"),

@@ -22,7 +22,7 @@ class AvailabilityResult:
 
 
 class CalendarService:
-    """Checks sales representative availability and books 20-minute Lighthouse RMS demos."""
+    """Checks sales representative availability and books 20-minute Ysnolja cloud solution RMS demos."""
 
     def __init__(self, storage: CampaignStorage, timezone_name: str = "UTC") -> None:
         self.storage = storage

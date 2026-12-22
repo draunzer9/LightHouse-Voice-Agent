@@ -66,7 +66,7 @@ def test_local_simulator_ui_and_offline_chat(tmp_path, monkeypatch):
 
     ui_resp = client.get("/")
     assert ui_resp.status_code == 200
-    assert "Lighthouse" in ui_resp.text
+    assert "Ysnolja cloud solution" in ui_resp.text
 
     # Initial greeting
     chat1 = client.post(

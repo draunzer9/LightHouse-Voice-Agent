@@ -1,1 +1,1 @@
-"""Lighthouse RMS Outbound AI Voice Agent."""
+"""Ysnolja cloud solution RMS Outbound AI Voice Agent."""
