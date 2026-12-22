@@ -81,9 +81,9 @@ def create_google_calendar_event(
     client = service or build_google_calendar_service()
     start_dt, end_dt = _slot_window(booking.meeting_date, booking.meeting_time, timezone_name)
     event_body = {
-        "summary": f"Ysnolja cloud solution RMS Product Demonstration - {booking.hotel_name}",
+        "summary": f"Yanolja cloud solution RMS Product Demonstration - {booking.hotel_name}",
         "description": (
-            f"20-minute online Ysnolja cloud solution Revenue Management System (RMS) demonstration.\n\n"
+            f"20-minute online Yanolja cloud solution Revenue Management System (RMS) demonstration.\n\n"
             f"Contact: {booking.name} ({booking.designation})\n"
             f"Hotel: {booking.hotel_name}\n"
             f"Email: {booking.business_email}"

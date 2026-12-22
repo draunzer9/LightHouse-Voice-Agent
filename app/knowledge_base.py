@@ -3,7 +3,7 @@ from typing import Dict, List
 
 APPROVED_PRODUCT_FACTS: Dict[str, str] = {
     "overview": (
-        "Ysnolja cloud solution offers a Revenue Management System (RMS) that helps hotels automatically "
+        "Yanolja cloud solution offers a Revenue Management System (RMS) that helps hotels automatically "
         "adjust room rates based on market demand, competitor pricing, booking patterns, "
         "and market conditions, according to the hotel's configured pricing strategy and business rules."
     ),
@@ -20,14 +20,14 @@ APPROVED_PRODUCT_FACTS: Dict[str, str] = {
         "who will walk through how the RMS works and understand your hotel's specific requirements."
     ),
     "guarantees": (
-        "Ysnolja cloud solution never guarantees a specific increase in occupancy, visibility, or revenue. "
+        "Yanolja cloud solution never guarantees a specific increase in occupancy, visibility, or revenue. "
         "The objective is to help your hotel capture more revenue opportunities while remaining competitive."
     ),
 }
 
 
 def lookup_approved_info(topic: str) -> str:
-    """Return approved Ysnolja cloud solution product information or instruct escalation to a specialist."""
+    """Return approved Yanolja cloud solution product information or instruct escalation to a specialist."""
     normalized = topic.lower()
     matches: List[str] = []
 
@@ -40,7 +40,7 @@ def lookup_approved_info(topic: str) -> str:
     if any(k in normalized for k in ("demo", "meeting", "duration", "20")):
         matches.append(APPROVED_PRODUCT_FACTS["demo"])
 
-    if any(k in normalized for k in ("overview", "rms", "ysnolja", "what is", "how does")):
+    if any(k in normalized for k in ("overview", "rms", "yanolja", "what is", "how does")):
         matches.append(APPROVED_PRODUCT_FACTS["overview"])
 
     if matches:
@@ -48,6 +48,6 @@ def lookup_approved_info(topic: str) -> str:
 
     return (
         "That specific technical detail is not in my approved product brief. "
-        "I would be happy to arrange a discussion with a Ysnolja cloud solution product specialist "
+        "I would be happy to arrange a discussion with a Yanolja cloud solution product specialist "
         "during or ahead of a short demonstration."
     )

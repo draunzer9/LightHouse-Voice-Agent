@@ -64,7 +64,7 @@ def create_app(
     database_path: Optional[str] = None,
     twilio_client: Optional[Any] = None,
 ) -> FastAPI:
-    app = FastAPI(title="Ysnolja cloud solution RMS Outbound AI Voice Agent", version="1.0.0")
+    app = FastAPI(title="Yanolja cloud solution RMS Outbound AI Voice Agent", version="1.0.0")
     storage = CampaignStorage(database_path or settings.database_path)
     calendar = CalendarService(storage=storage, timezone_name=settings.sales_rep_timezone)
     dispatcher = ToolDispatcher(storage=storage, calendar=calendar)

@@ -416,7 +416,7 @@ async def run_text_chat_turn(
     contact_name: Optional[str] = None,
     preferred_language: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Run one turn of the Ysnolja cloud solution RMS agent via OpenAI, Gemini, or offline fallback."""
+    """Run one turn of the Yanolja cloud solution RMS agent via OpenAI, Gemini, or offline fallback."""
     effective_lang = _infer_session_language(messages, preferred_language)
     normalized_messages = [
         {**m, "content": _normalize_spoken_email(m.get("content", ""))}
@@ -714,7 +714,7 @@ def _offline_demo_turn(
                 "mode": "offline_demo",
                 "language": "hi-IN",
                 "reply": (
-                    f"नमस्ते! मैं {settings.agent_name} बोल रहा हूँ, Ysnolja cloud solution की तरफ़ से। "
+                    f"नमस्ते! मैं {settings.agent_name} बोल रहा हूँ, Yanolja cloud solution की तरफ़ से। "
                     "क्या मेरी बात होटल के रेवेन्यू मैनेजर या रूम प्राइसिंग संभालने वाले व्यक्ति से हो रही है?"
                 ),
                 "tool_events": [],
@@ -931,7 +931,7 @@ def _offline_demo_turn(
                 "mode": "offline_demo",
                 "language": "hi-IN",
                 "reply": (
-                    f"नमस्ते! मेरा नाम {settings.agent_name} है और मैं Ysnolja cloud solution से बोल रहा हूँ। "
+                    f"नमस्ते! मेरा नाम {settings.agent_name} है और मैं Yanolja cloud solution से बोल रहा हूँ। "
                     "हमारा Revenue Management System मार्केट डिमांड और कॉम्पिटिटर रेट्स के हिसाब से रूम रेट्स को ऑटोमैटिकली एडजस्ट करने में मदद करता है। "
                     "क्या मैं पूछ सकता हूँ कि अभी आपके होटल में रूम प्राइसिंग कैसे मैनेज की जाती है—मैनुअली या किसी सॉफ्टवेयर से?"
                 ),
@@ -942,7 +942,7 @@ def _offline_demo_turn(
             "mode": "offline_demo",
             "language": "en-IN",
             "reply": (
-                f"Hello! My name is {settings.agent_name}, calling from Ysnolja cloud solution. "
+                f"Hello! My name is {settings.agent_name}, calling from Yanolja cloud solution. "
                 "We help hotels automate room rate adjustments based on market demand and competitor pricing, saving teams hours of manual work. "
                 "May I ask how your hotel currently manages room pricing—manually or using an RMS?"
             ),
@@ -976,10 +976,10 @@ def _offline_demo_turn(
         "mode": "offline_demo",
         "language": lang,
         "reply": (
-            "यही वह जगह है जहाँ Ysnolja cloud solution मदद कर सकता है—आपकी प्राइसिंग रणनीति के अनुसार मार्केट देखकर रेट्स एडजस्ट होते हैं। "
+            "यही वह जगह है जहाँ Yanolja cloud solution मदद कर सकता है—आपकी प्राइसिंग रणनीति के अनुसार मार्केट देखकर रेट्स एडजस्ट होते हैं। "
             "क्या आप हमारी सेल्स टीम के साथ 20 मिनट के ऑनलाइन डेमो के लिए समय शेड्यूल करना चाहेंगे?"
             if use_hindi
-            else "That's exactly where Ysnolja cloud solution may be useful—adjusting rates dynamically according to your pricing rules. "
+            else "That's exactly where Yanolja cloud solution may be useful—adjusting rates dynamically according to your pricing rules. "
             "Would you be interested in scheduling a short 20-minute online demonstration with our sales team?"
         ),
         "tool_events": [],
