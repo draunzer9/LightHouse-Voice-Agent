@@ -631,32 +631,101 @@ def _next_weekday_str() -> str:
     return d.isoformat()
 
 
+def _parse_natural_date(text: str) -> Optional[str]:
+    """Parse common spoken or written dates into YYYY-MM-DD without asking the user for a format."""
+    from datetime import date, timedelta
+
+    date_match = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", text)
+    if date_match:
+        return date_match.group(1)
+
+    lower = text.lower()
+    today = date.today()
+
+    if re.search(r"\b(day after tomorrow|परसों|parso)\b", lower):
+        return (today + timedelta(days=2)).isoformat()
+    if re.search(r"\b(tomorrow|kal|कल)\b", lower):
+        return _next_weekday_str()
+    if re.search(r"\b(today|aaj|आज)\b", lower):
+        return today.isoformat()
+
+    weekdays = {
+        "monday": 0, "सोमवार": 0,
+        "tuesday": 1, "मंगलवार": 1,
+        "wednesday": 2, "बुधवार": 2,
+        "thursday": 3, "गुरुवार": 3, "वीरवार": 3,
+        "friday": 4, "शुक्रवार": 4,
+    }
+    for name, target_wd in weekdays.items():
+        if name in lower:
+            delta = (target_wd - today.weekday()) % 7
+            if delta == 0:
+                delta = 7
+            return (today + timedelta(days=delta)).isoformat()
+
+    months = {
+        "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
+        "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
+        "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
+        "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+    }
+    # e.g., "25th December" or "December 25" or "25 Dec"
+    m1 = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\b", lower)
+    m2 = re.search(r"\b([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?\b", lower)
+    day_num, month_num = None, None
+    if m1 and m1.group(2) in months:
+        day_num, month_num = int(m1.group(1)), months[m1.group(2)]
+    elif m2 and m2.group(1) in months:
+        month_num, day_num = months[m2.group(1)], int(m2.group(2))
+    if day_num and month_num:
+        year = today.year
+        try:
+            candidate = date(year, month_num, day_num)
+            if candidate < today:
+                candidate = date(year + 1, month_num, day_num)
+            return candidate.isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def _parse_natural_time(text: str) -> Optional[str]:
+    """Parse common spoken or written times into 24-hour HH:MM."""
+    time_24 = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", text)
+    time_12 = re.search(r"\b(1[0-2]|[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?|o'?clock|बजे)\b", text, re.IGNORECASE)
+    if time_24 and not re.search(r"\b(?:am|pm|a\.m\.|p\.m\.)\b", text, re.IGNORECASE):
+        return f"{int(time_24.group(1)):02d}:{time_24.group(2)}"
+    if time_12:
+        hr = int(time_12.group(1))
+        mins = time_12.group(2) or "00"
+        suffix = time_12.group(3).lower().replace(".", "")
+        if suffix == "pm" and hr != 12:
+            hr += 12
+        elif suffix == "am" and hr == 12:
+            hr = 0
+        elif suffix in ("o'clock", "oclock", "बजे") and 1 <= hr <= 6:
+            hr += 12
+        return f"{hr:02d}:{mins}"
+    if time_24:
+        return f"{int(time_24.group(1)):02d}:{time_24.group(2)}"
+    lower = text.lower()
+    if "morning" in lower or "सुबह" in lower:
+        return "10:00"
+    if "afternoon" in lower or "दोपहर" in lower:
+        return "14:00"
+    if "evening" in lower or "शाम" in lower:
+        return "16:00"
+    return None
+
+
 def _extract_booking_fields(messages: List[Dict[str, Any]], default_hotel: Optional[str]) -> Dict[str, Optional[str]]:
     """Extract name, designation, hotel_name, business_email, meeting_date, meeting_time from user turns."""
     user_turns = [m.get("content", "") for m in messages if m.get("role") == "user"]
     joined = "\n".join(user_turns)
 
     email_match = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", joined)
-    date_match = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", joined)
-    time_24 = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", joined)
-    time_12 = re.search(r"\b(1[0-2]|[1-9])(?::([0-5]\d))?\s*(am|pm)\b", joined, re.IGNORECASE)
-
-    parsed_time: Optional[str] = None
-    if time_24:
-        parsed_time = f"{int(time_24.group(1)):02d}:{time_24.group(2)}"
-    elif time_12:
-        hr = int(time_12.group(1))
-        mins = time_12.group(2) or "00"
-        ampm = time_12.group(3).lower()
-        if ampm == "pm" and hr != 12:
-            hr += 12
-        elif ampm == "am" and hr == 12:
-            hr = 0
-        parsed_time = f"{hr:02d}:{mins}"
-
-    parsed_date: Optional[str] = date_match.group(1) if date_match else None
-    if not parsed_date and re.search(r"\b(tomorrow|kal|कल)\b", joined, re.IGNORECASE):
-        parsed_date = _next_weekday_str()
+    parsed_date = _parse_natural_date(joined)
+    parsed_time = _parse_natural_time(joined)
 
     # Check if user replied directly to a specific prompt
     name: Optional[str] = None
@@ -828,6 +897,7 @@ def _offline_demo_turn(
             "होटल का नाम",
             "business email",
             "ईमेल",
+            "what date and time",
             "preferred date",
             "किस तारीख",
         )
@@ -877,7 +947,7 @@ def _offline_demo_turn(
             return {
                 "mode": "offline_demo",
                 "language": lang,
-                "reply": "आप किस तारीख (YYYY-MM-DD) और समय (जैसे 14:00 या 3 PM) पर डेमो रखना चाहेंगे?" if use_hindi else "What preferred date (YYYY-MM-DD) and time (e.g., 14:00 or 3 PM) works best for you?",
+                "reply": "आप किस तारीख और समय पर डेमो रखना चाहेंगे?" if use_hindi else "What date and time works best for you?",
                 "tool_events": [],
                 "call_ended": False,
             }
